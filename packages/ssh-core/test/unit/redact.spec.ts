@@ -20,11 +20,16 @@ describe('redact and truncate', () => {
     expect(redacted).toContain('Authorization: Bearer [REDACTED]')
   })
 
-  it('truncates oversized output cleanly with byte counts and narrowing hint', () => {
+  it('truncates oversized output cleanly without splitting multi-byte UTF-8 characters', () => {
     expect(truncateOutput('hello', 100)).toEqual({ text: 'hello', truncated: false })
     const result = truncateOutput('abcdefghij', 4)
     expect(result.truncated).toBe(true)
     expect(result.text).toContain('abcd')
     expect(result.text).toContain('[truncated: 10 bytes total, limit 4')
+
+    const utf8 = truncateOutput('café', 4)
+    expect(utf8.truncated).toBe(true)
+    expect(utf8.text).not.toContain('\uFFFD')
+    expect(utf8.text.startsWith('caf\n')).toBe(true)
   })
 })

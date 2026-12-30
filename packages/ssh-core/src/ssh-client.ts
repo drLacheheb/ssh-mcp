@@ -144,6 +144,36 @@ function formatExecResult(
   }
 }
 
+function waitForReady(client: Client, timeoutMs: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      cleanup()
+      reject(new Error(`Timed out after ${String(timeoutMs)}ms waiting for SSH handshake`))
+    }, timeoutMs + 5_000)
+    const onReady = () => {
+      cleanup()
+      resolve()
+    }
+    const onError = (err: Error) => {
+      cleanup()
+      reject(err)
+    }
+    const onClose = () => {
+      cleanup()
+      reject(new Error('SSH connection closed before handshake completed'))
+    }
+    const cleanup = () => {
+      clearTimeout(timer)
+      client.off('ready', onReady)
+      client.off('error', onError)
+      client.off('close', onClose)
+    }
+    client.once('ready', onReady)
+    client.once('error', onError)
+    client.once('close', onClose)
+  })
+}
+
 export class Ssh2Transport implements ISshTransport {
   readonly #secrets: ISecretStore
   readonly #cliName: string | undefined
@@ -161,7 +191,7 @@ export class Ssh2Transport implements ISshTransport {
     this.#clientFactory = options.clientFactory ?? (() => new Client())
   }
 
-  async exec(profile: SshHostProfile, options: SshExecOptions): Promise<SshExecResult> {
+  async #requirePassword(profile: SshHostProfile): Promise<string> {
     const password = await this.#secrets.getSecret(buildSecretLookup(profile))
     if (!password) {
       throw new McpDomainError(
@@ -170,7 +200,35 @@ export class Ssh2Transport implements ISshTransport {
         buildStorePasswordHint(profile, this.#cliName)
       )
     }
+    return password
+  }
 
+  async testConnection(profile: SshHostProfile): Promise<{ readonly durationMs: number }> {
+    const password = await this.#requirePassword(profile)
+    const startedAt = Date.now()
+    const client = this.#clientFactory()
+    client.on('error', swallowError)
+    try {
+      const ready = waitForReady(client, this.#connectTimeoutMs)
+      client.connect({
+        host: profile.host,
+        port: profile.port,
+        username: profile.username,
+        password,
+        readyTimeout: this.#connectTimeoutMs
+      })
+      await ready
+      return { durationMs: Date.now() - startedAt }
+    } catch (error: unknown) {
+      client.destroy()
+      throw mapSshError(error, profile, this.#cliName)
+    } finally {
+      client.end()
+    }
+  }
+
+  async exec(profile: SshHostProfile, options: SshExecOptions): Promise<SshExecResult> {
+    const password = await this.#requirePassword(profile)
     const startedAt = Date.now()
     const client = this.#clientFactory()
     client.on('error', swallowError)
@@ -178,7 +236,7 @@ export class Ssh2Transport implements ISshTransport {
     const timeoutMs = options.timeoutMs ?? this.#defaultExecTimeoutMs
 
     try {
-      const ready = once(client, 'ready')
+      const ready = waitForReady(client, this.#connectTimeoutMs)
       client.connect({
         host: profile.host,
         port: profile.port,

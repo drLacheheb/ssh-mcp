@@ -52,4 +52,32 @@ describe('Ssh2Transport', () => {
     await expect(transport.exec(PROFILE, { command: 'Get-Date' })).rejects.toThrow(McpDomainError)
     expect(destroyed).toBe(true)
   })
+
+  it('rejects cleanly when TCP closes before handshake completes and supports testConnection', async () => {
+    const createClient = (event: 'close' | 'ready') => {
+      const emitter = new EventEmitter()
+      return Object.assign(emitter, {
+        connect() {
+          queueMicrotask(() => {
+            emitter.emit(event)
+          })
+        },
+        destroy: () => undefined,
+        end: () => undefined
+      }) as unknown as Client
+    }
+
+    const closingTransport = new Ssh2Transport({
+      secrets: createSecretStore('demo-pass'),
+      clientFactory: () => createClient('close')
+    })
+    await expect(closingTransport.testConnection(PROFILE)).rejects.toThrow(McpDomainError)
+
+    const okTransport = new Ssh2Transport({
+      secrets: createSecretStore('demo-pass'),
+      clientFactory: () => createClient('ready')
+    })
+    const result = await okTransport.testConnection(PROFILE)
+    expect(result.durationMs).toBeGreaterThanOrEqual(0)
+  })
 })
