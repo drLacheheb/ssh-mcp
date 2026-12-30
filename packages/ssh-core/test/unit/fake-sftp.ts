@@ -30,6 +30,8 @@ export interface FakeSftpConfig {
   readonly readError?: Error
   readonly writeError?: Error
   readonly statError?: Error
+  readonly readChunkSize?: number
+  readonly customReadStream?: (remotePath: string) => Readable
 }
 
 export function createSecretStore(secret = 'demo-pass'): ISecretStore {
@@ -80,19 +82,34 @@ function createFakeWriteStream(files: Map<string, Buffer>, writeError?: Error) {
   }
 }
 
-function createFakeReadStream(files: Map<string, Buffer>, readError?: Error) {
+function splitBufferChunks(slice: Buffer, chunkSize?: number): readonly Buffer[] {
+  const size = chunkSize ?? slice.byteLength
+  if (size <= 0 || slice.byteLength === 0) {
+    return []
+  }
+  const chunks: Buffer[] = []
+  for (let i = 0; i < slice.byteLength; i += size) {
+    chunks.push(slice.subarray(i, Math.min(i + size, slice.byteLength)))
+  }
+  return chunks
+}
+
+function createFakeReadStream(files: Map<string, Buffer>, cfg: FakeSftpConfig) {
   return (remotePath: string, options?: { readonly start?: number; readonly end?: number }) => {
-    if (readError) {
+    if (cfg.customReadStream) {
+      return cfg.customReadStream(remotePath)
+    }
+    if (cfg.readError) {
       return new Readable({
         read() {
-          this.destroy(readError)
+          this.destroy(cfg.readError)
         }
       })
     }
     const full = files.get(remotePath) ?? Buffer.alloc(0)
     const start = options?.start ?? 0
     const end = options?.end !== undefined ? options.end + 1 : full.byteLength
-    return Readable.from([full.subarray(start, end)])
+    return Readable.from(splitBufferChunks(full.subarray(start, end), cfg.readChunkSize))
   }
 }
 
@@ -102,9 +119,9 @@ export function buildFakeSftp(cfg: FakeSftpConfig) {
   const unlinked: string[] = []
   let ended = false
 
-  const sftp = {
+  const sftp = Object.assign(new EventEmitter(), {
     stat: createFakeStat(files, dirs, cfg.statError),
-    createReadStream: createFakeReadStream(files, cfg.readError),
+    createReadStream: createFakeReadStream(files, cfg),
     createWriteStream: createFakeWriteStream(files, cfg.writeError),
     unlink(remotePath: string, cb: (err?: Error) => void) {
       unlinked.push(remotePath)
@@ -114,7 +131,7 @@ export function buildFakeSftp(cfg: FakeSftpConfig) {
     end() {
       ended = true
     }
-  } as unknown as SFTPWrapper
+  }) as unknown as SFTPWrapper
 
   const clientFactory = () => {
     const emitter = new EventEmitter()

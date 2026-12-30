@@ -1,3 +1,6 @@
+import { EventEmitter } from 'node:events'
+import type { Readable } from 'node:stream'
+
 import { describe, expect, it } from 'vitest'
 
 import { Ssh2FileTransfer } from '../../src/sftp-client'
@@ -82,5 +85,55 @@ describe('Ssh2FileTransfer readFile', () => {
     await expect(
       transfer.readFile(LINUX_PROFILE, { remotePath: '/var/log/missing.log' })
     ).rejects.toMatchObject({ code: 'NOT_FOUND' })
+  })
+
+  it('tails large UTF-16LE Windows logs (>256KB), handles 1-byte BOM chunks, and rejects premature close', async () => {
+    const filler = 'entry line padding text\r\n'.repeat(6_000)
+    const bigUtf16 = Buffer.concat([
+      Buffer.from([0xff, 0xfe]),
+      Buffer.from(`${filler}tail-1\r\ntail-2\r\n`, 'utf16le')
+    ])
+    const tailFake = buildFakeSftp({ files: new Map([['/C:/Logs/sql.log', bigUtf16]]) })
+    const tailTransfer = new Ssh2FileTransfer({
+      secrets: createSecretStore(),
+      clientFactory: tailFake.clientFactory
+    })
+    const tail = await tailTransfer.readFile(WIN_PROFILE, {
+      remotePath: 'C:\\Logs\\sql.log',
+      tail: true,
+      lines: 2
+    })
+    expect(tail.mode).toBe('tail')
+    expect(tail.content).toBe('tail-1\ntail-2')
+
+    const utf8Bom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('ok-bom\n')])
+    const bomFake = buildFakeSftp({
+      files: new Map([['/var/log/bom.log', utf8Bom]]),
+      readChunkSize: 1
+    })
+    const bomTransfer = new Ssh2FileTransfer({
+      secrets: createSecretStore(),
+      clientFactory: bomFake.clientFactory
+    })
+    const splitBom = await bomTransfer.readFile(LINUX_PROFILE, { remotePath: '/var/log/bom.log' })
+    expect(splitBom.content).toBe('ok-bom')
+
+    const closingFake = buildFakeSftp({
+      files: new Map([['/var/log/drop.log', Buffer.from('abc')]]),
+      customReadStream: () => {
+        const stream = Object.assign(new EventEmitter(), { destroy: () => undefined })
+        queueMicrotask(() => {
+          stream.emit('close')
+        })
+        return stream as unknown as Readable
+      }
+    })
+    const closingTransfer = new Ssh2FileTransfer({
+      secrets: createSecretStore(),
+      clientFactory: closingFake.clientFactory
+    })
+    await expect(
+      closingTransfer.readFile(LINUX_PROFILE, { remotePath: '/var/log/drop.log', timeoutMs: 5_000 })
+    ).rejects.toMatchObject({ code: 'NETWORK' })
   })
 })
