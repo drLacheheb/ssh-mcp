@@ -168,12 +168,28 @@ function validateCommand(node: Node): void {
   forbid(`Command or alias not allowed in read-only mode: ${rawName}`)
 }
 
+function validateRedirection(node: Node): void {
+  const hasOnlyMerges =
+    node.namedChildren.length > 0 &&
+    node.namedChildren.every((child) => child.type === 'merging_redirection_operator')
+  if (hasOnlyMerges) {
+    return
+  }
+  const target = node.namedChildren.find((child) => child.type === 'redirected_file_name')
+  if (target?.text.trim().toLowerCase() === '$null') {
+    return
+  }
+  forbid(`File redirection is not allowed in read-only mode: ${node.text}`)
+}
+
 function walkReadOnly(node: Node): void {
   const blockedMessage = BLOCKED_AST_NODES.get(node.type)
   if (blockedMessage) {
     forbid(blockedMessage)
   }
-  if (node.type === 'assignment_expression') {
+  if (node.type === 'redirection') {
+    validateRedirection(node)
+  } else if (node.type === 'assignment_expression') {
     validateAssignment(node)
   } else if (node.type === 'invocation_expression') {
     validateInvocation(node)

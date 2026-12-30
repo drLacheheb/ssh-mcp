@@ -23,7 +23,42 @@ export const ALLOWED_EXTRA_CMDLETS: ReadonlySet<string> = new Set([
   'write-output',
   'out-string',
   'out-null',
-  'import-module'
+  'import-module',
+  'select',
+  'where',
+  '?',
+  'sort',
+  'group',
+  'measure',
+  'ft',
+  'fl',
+  'fw',
+  'foreach',
+  '%',
+  'sls',
+  'gm',
+  'ls',
+  'dir',
+  'gci',
+  'cat',
+  'gc',
+  'type',
+  'ps',
+  'gps',
+  'gsv',
+  'pwd',
+  'gl',
+  'echo',
+  'write',
+  'gi',
+  'gp',
+  'gv',
+  'gcm',
+  'gal',
+  'gwmi',
+  'gcim',
+  'diff',
+  'compare'
 ])
 
 export const ALLOWED_READ_ONLY_APPS: ReadonlySet<string> = new Set([
@@ -99,7 +134,6 @@ export const ALLOWED_STATIC_TYPES: ReadonlySet<string> = new Set([
 ])
 
 export const BLOCKED_AST_NODES: ReadonlyMap<string, string> = new Map([
-  ['redirection', 'File redirection (> / >>) is not allowed in read-only mode.'],
   [
     'using_statement',
     'using directives (namespace/module/assembly) are blocked in read-only mode.'

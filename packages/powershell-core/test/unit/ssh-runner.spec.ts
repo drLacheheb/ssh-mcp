@@ -47,11 +47,18 @@ describe('SshPowerShellRunner', () => {
       maxOutputBytes: 64 * 1024
     })
 
-    await runner.executeScript(PROFILE, 'Get-Date', 15_000)
+    await runner.executeScript(PROFILE, 'Get-Date', { timeoutMs: 15_000 })
     expect(calls[0]?.stdin).toContain('chcp.com 65001 > $null 2>&1')
+    expect(calls[0]?.stdin).toContain("$ErrorActionPreference = 'Continue'")
     expect(calls[0]?.stdin).toContain('New-Object System.Text.UTF8Encoding $false')
     expect(calls[0]?.stdin).toContain('$OutputEncoding = $__sshMcpUtf8')
     expect(calls[0]?.stdin).toContain('[Console]::OutputEncoding = $__sshMcpUtf8')
     expect(calls[0]?.stdin).toContain('Get-Date')
+
+    await runner.executeScript(PROFILE, 'Restart-Service Spooler', {
+      timeoutMs: 15_000,
+      stopOnError: true
+    })
+    expect(calls[1]?.stdin).toContain("$ErrorActionPreference = 'Stop'")
   })
 })

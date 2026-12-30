@@ -6,7 +6,7 @@ import {
   type SshHostProfile
 } from '@ssh-mcp/ssh-core'
 
-import type { IPowerShellGateway } from './types'
+import type { IPowerShellGateway, PowerShellExecOptions } from './types'
 
 const POWERSHELL_STDIN_COMMAND = 'powershell.exe -NoProfile -NonInteractive -Command -'
 
@@ -16,11 +16,12 @@ export interface SshPowerShellRunnerOptions {
   readonly maxOutputBytes: number
 }
 
-function wrapUtf8Session(script: string): string {
+function wrapUtf8Session(script: string, stopOnError: boolean): string {
+  const errorPref = stopOnError ? 'Stop' : 'Continue'
   return [
     'chcp.com 65001 > $null 2>&1',
     '$global:LASTEXITCODE = 0',
-    "$ErrorActionPreference = 'Stop'",
+    `$ErrorActionPreference = '${errorPref}'`,
     '$__sshMcpUtf8 = New-Object System.Text.UTF8Encoding $false',
     '[Console]::InputEncoding = $__sshMcpUtf8',
     '[Console]::OutputEncoding = $__sshMcpUtf8',
@@ -43,12 +44,12 @@ export class SshPowerShellRunner implements IPowerShellGateway {
   executeScript(
     profile: SshHostProfile,
     validatedScript: string,
-    timeoutMs: number
+    options: PowerShellExecOptions
   ): Promise<SshExecResult> {
     return this.#transport.exec(profile, {
       command: POWERSHELL_STDIN_COMMAND,
-      stdin: `${wrapUtf8Session(validatedScript)}\n`,
-      timeoutMs,
+      stdin: `${wrapUtf8Session(validatedScript, options.stopOnError ?? false)}\n`,
+      timeoutMs: options.timeoutMs,
       maxOutputBytes: this.#maxOutputBytes
     })
   }

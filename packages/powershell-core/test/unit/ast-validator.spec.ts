@@ -14,7 +14,15 @@ describe('powershell-core tree-sitter-pwsh AST validator', () => {
     'sc.exe qc W3SVC',
     'appcmd.exe list site',
     'net localgroup Administrators',
-    'Get-Process | Sort-Object CPU -Descending | Select-Object -First 10 ProcessName, Id'
+    'Get-Process | Sort-Object CPU -Descending | Select-Object -First 10 ProcessName, Id',
+    'Get-Service | where Status -eq Running | select Name, Status | sort Name | ft',
+    "Get-Service | ? { $_.Status -eq 'Running' } | % { $_.Name }",
+    'ls C:\\Logs | select -First 5',
+    'cat C:\\App\\config.json | sls port',
+    'ps | sort CPU -Descending | select -First 5',
+    'Get-Service missing 2>$null',
+    'Get-Service W3SVC 2>&1',
+    'Get-Item C:\\App *>$null'
   ])('allows read-only PowerShell script: %s', async (script) => {
     await expect(validatePowerShellReadOnly(script)).resolves.toBe(script)
   })
@@ -27,6 +35,7 @@ describe('powershell-core tree-sitter-pwsh AST validator', () => {
     ['short write alias del', 'del C:\\temp\\a.txt'],
     ['short write alias iex', 'iex "Get-Date"'],
     ['file redirection', 'Get-Process > C:\\temp\\procs.txt'],
+    ['stderr file redirection', 'Get-Process 2> C:\\temp\\err.txt'],
     ['Out-File write', 'Get-Process | Out-File C:\\temp\\procs.txt'],
     ['object mutating method', '(Get-Service Spooler).Stop()'],
     ['ForEach inner mutating method', '$svcs = Get-Service; $svcs.ForEach({ $_.Stop() })'],

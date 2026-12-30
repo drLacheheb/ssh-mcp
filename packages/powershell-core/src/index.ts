@@ -13,4 +13,4 @@ export {
   ALLOWED_STATIC_TYPES,
   BLOCKED_AST_NODES
 } from './policy'
-export type { IPowerShellGateway } from './types'
+export type { IPowerShellGateway, PowerShellExecOptions } from './types'
