@@ -19,6 +19,8 @@ export {
 export type {
   ISshFileTransfer,
   ISshTransport,
+  SftpReadFileOptions,
+  SftpReadFileResult,
   SftpTransferOptions,
   SftpTransferResult,
   SshExecOptions,

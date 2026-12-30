@@ -21,9 +21,12 @@ import {
   normalizeRemotePath,
   validateLocalPath
 } from './sftp-path'
+import { performReadFile } from './sftp-read'
 import { createDefaultClient, type SshConnectionConfig, withSshClient } from './ssh-connection'
 import type {
   ISshFileTransfer,
+  SftpReadFileOptions,
+  SftpReadFileResult,
   SftpTransferOptions,
   SftpTransferResult,
   SshHostProfile
@@ -35,6 +38,7 @@ export interface Ssh2FileTransferOptions {
   readonly connectTimeoutMs?: number | undefined
   readonly defaultTimeoutMs?: number | undefined
   readonly defaultMaxTransferBytes?: number | undefined
+  readonly defaultMaxOutputBytes?: number | undefined
   readonly clientFactory?: (() => Client) | undefined
 }
 
@@ -52,6 +56,8 @@ interface TransferSession extends TransferRequest {
 }
 
 const DEFAULT_TRANSFER_TIMEOUT_MS = 60_000
+const DEFAULT_READ_OUTPUT_BYTES = 16 * 1024
+const MAX_READ_SCAN_BYTES = 10 * 1024 * 1024
 
 async function checkLocalDownloadTarget(localPath: string, overwrite: boolean): Promise<boolean> {
   const existing = await statLocalOptional(localPath)
@@ -168,6 +174,7 @@ export class Ssh2FileTransfer implements ISshFileTransfer {
   readonly #connection: SshConnectionConfig
   readonly #defaultTimeoutMs: number
   readonly #defaultMaxTransferBytes: number
+  readonly #defaultMaxOutputBytes: number
 
   constructor(options: Ssh2FileTransferOptions) {
     this.#connection = {
@@ -178,6 +185,7 @@ export class Ssh2FileTransfer implements ISshFileTransfer {
     }
     this.#defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_TRANSFER_TIMEOUT_MS
     this.#defaultMaxTransferBytes = options.defaultMaxTransferBytes ?? DEFAULT_MAX_TRANSFER_BYTES
+    this.#defaultMaxOutputBytes = options.defaultMaxOutputBytes ?? DEFAULT_READ_OUTPUT_BYTES
   }
 
   async downloadFile(
@@ -196,6 +204,34 @@ export class Ssh2FileTransfer implements ISshFileTransfer {
     const req = this.#prepareRequest(profile, options)
     await checkLocalUploadSource(req.localPath, req.maxBytes)
     return this.#withSftp(req, (sftp, ctx) => performUpload(sftp, ctx))
+  }
+
+  readFile(profile: SshHostProfile, options: SftpReadFileOptions): Promise<SftpReadFileResult> {
+    const remotePath = normalizeRemotePath(options.remotePath, profile.os)
+    const timeoutMs = options.timeoutMs ?? this.#defaultTimeoutMs
+    const maxOutputBytes = options.maxOutputBytes ?? this.#defaultMaxOutputBytes
+    const maxScanBytes = Math.min(this.#defaultMaxTransferBytes, MAX_READ_SCAN_BYTES)
+    return withSshClient(this.#connection, profile, async ({ client, password, startedAt }) => {
+      const sftp = await openSftp(client, timeoutMs)
+      try {
+        return await performReadFile(sftp, {
+          profile,
+          remotePath,
+          fromLine: options.fromLine ?? 1,
+          lines: options.lines ?? 100,
+          tail: options.tail ?? false,
+          maxOutputBytes,
+          maxScanBytes,
+          timeoutMs,
+          password,
+          startedAt
+        })
+      } catch (error: unknown) {
+        throw mapTransferError(error, remotePath, profile.alias)
+      } finally {
+        sftp.end()
+      }
+    })
   }
 
   #prepareRequest(profile: SshHostProfile, options: SftpTransferOptions): TransferRequest {
