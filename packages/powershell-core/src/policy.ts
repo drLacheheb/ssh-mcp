@@ -23,7 +23,6 @@ export const ALLOWED_EXTRA_CMDLETS: ReadonlySet<string> = new Set([
   'write-output',
   'out-string',
   'out-null',
-  'import-module',
   'select',
   'where',
   '?',
@@ -65,7 +64,6 @@ export const ALLOWED_READ_ONLY_APPS: ReadonlySet<string> = new Set([
   'netstat',
   'hostname',
   'whoami',
-  'ipconfig',
   'systeminfo',
   'quser',
   'query',
@@ -81,6 +79,12 @@ export const ALLOWED_SC_SUBCOMMANDS: ReadonlySet<string> = new Set([
 ])
 
 export const ALLOWED_NET_SUBCOMMANDS: ReadonlySet<string> = new Set(['user', 'localgroup'])
+
+export const ALLOWED_IPCONFIG_FLAGS: ReadonlySet<string> = new Set([
+  '/all',
+  '/displaydns',
+  '/allcompartments'
+])
 
 export const ALLOWED_PURE_METHODS: ReadonlySet<string> = new Set([
   'round',

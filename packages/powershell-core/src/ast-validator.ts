@@ -4,6 +4,7 @@ import type { Node } from 'web-tree-sitter'
 import { parsePowerShell } from './parser'
 import {
   ALLOWED_EXTRA_CMDLETS,
+  ALLOWED_IPCONFIG_FLAGS,
   ALLOWED_NET_SUBCOMMANDS,
   ALLOWED_PURE_METHODS,
   ALLOWED_READ_ONLY_APPS,
@@ -126,9 +127,39 @@ function isAllowedNetRead(firstArg: string, args: readonly string[]): boolean {
   )
 }
 
+const MODULE_NAME_PATTERN = /^[a-z0-9._-]+$/i
+const MODULE_FILE_EXTENSION = /\.(?:psm1|psd1|ps1|dll|cdxml)$/i
+const ALLOWED_IMPORT_MODULE_PARAMS = new Set(['-name', '-erroraction', '-ea', '-verbose'])
+
+function validateImportModule(args: readonly string[]): void {
+  let seenName = false
+  for (let i = 0; i < args.length; i += 1) {
+    const raw = (args[i] ?? '').replace(/^['"]|['"]$/g, '')
+    if (raw.startsWith('-')) {
+      if (!ALLOWED_IMPORT_MODULE_PARAMS.has(raw.toLowerCase())) {
+        forbid(`Import-Module parameter blocked in read-only mode: ${raw}`)
+      }
+      if (raw.toLowerCase() === '-erroraction' || raw.toLowerCase() === '-ea') {
+        i += 1
+      }
+      continue
+    }
+    if (!MODULE_NAME_PATTERN.test(raw) || MODULE_FILE_EXTENSION.test(raw)) {
+      forbid(`Import-Module path or script module is blocked in read-only mode: ${raw}`)
+    }
+    seenName = true
+  }
+  if (!seenName) {
+    forbid('Import-Module requires an explicit module name in read-only mode.')
+  }
+}
+
 function validateNativeApp(baseName: string, args: readonly string[]): boolean {
   if (ALLOWED_READ_ONLY_APPS.has(baseName)) {
     return true
+  }
+  if (baseName === 'ipconfig') {
+    return args.every((arg) => ALLOWED_IPCONFIG_FLAGS.has(arg.toLowerCase()))
   }
   const firstArg = args[0]?.toLowerCase() ?? ''
   if (baseName === 'sc') {
@@ -197,6 +228,10 @@ function validateCommand(node: Node): void {
     return
   }
   const args = extractCommandArgs(node)
+  if (lower === 'import-module' || lower === 'ipmo') {
+    validateImportModule(args)
+    return
+  }
   if (validateCanonicalCmdlet(rawName, lower)) {
     return
   }

