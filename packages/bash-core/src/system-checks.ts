@@ -27,6 +27,8 @@ const TIMEDATECTL_READ_SUBS = new Set([
 const ROUTE_MUTATE_VERBS = new Set(['add', 'del', 'delete', 'flush'])
 const SYSTEMCTL_VALUE_FLAGS = new Set(['-H', '--host', '-M', '--machine', '--root'])
 const XXD_VALUE_FLAGS = new Set(['-c', '-g', '-l', '-s', '-o', '-n'])
+const STAT_VALUE_FLAGS = new Set(['-f', '-s', '-e', '-p', '-P', '-I', '-j', '-S'])
+const NUMERIC_ARG_PATTERN = /^\d+(?:\.\d+)?$/
 const DPKG_READ_FLAGS = new Set([
   '-l',
   '-s',
@@ -185,6 +187,23 @@ function checkNc(args: readonly string[]): boolean {
   return hasScanFlag && !hasDangerousFlag
 }
 
+function hasBoundedInterval(args: readonly string[]): boolean {
+  let numericCount = 0
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i] ?? ''
+    if (token.startsWith('-')) {
+      if (!token.includes('=') && STAT_VALUE_FLAGS.has(token)) {
+        i += 1
+      }
+      continue
+    }
+    if (NUMERIC_ARG_PATTERN.test(token)) {
+      numericCount += 1
+    }
+  }
+  return numericCount !== 1
+}
+
 function checkCommandBuiltin(args: readonly string[]): boolean {
   return (
     args.length >= 2 &&
@@ -203,6 +222,14 @@ function checkTailscale(args: readonly string[]): boolean {
 
 export const SYSTEM_COMMAND_CHECKERS: Readonly<Record<string, CommandChecker>> = {
   env: (args) => args.length === 0,
+  printf: (args) => !args.some((a) => flagName(a) === '-v' || /^-[a-zA-Z]*v/.test(flagName(a))),
+  blkid: (args) =>
+    !args.some((a) => flagName(a) === '-w' || flagName(a) === '--write' || /^-[a-zA-Z]*w/.test(a)),
+  vmstat: hasBoundedInterval,
+  iostat: hasBoundedInterval,
+  mpstat: hasBoundedInterval,
+  sar: (args) =>
+    !args.some((a) => flagName(a) === '-o' || /^-[a-zA-Z]*o/.test(a)) && hasBoundedInterval(args),
   sort: (args) =>
     !args.some((a) => flagName(a) === '-o' || flagName(a) === '--output' || /^-[a-zA-Z]*o/.test(a)),
   tree: (args) => !args.some((a) => flagName(a) === '-o' || /^-[a-zA-Z]*o/.test(a)),

@@ -34,6 +34,7 @@ describe('validateBashReadOnly (tree-sitter-bash WASM AST)', () => {
     'crontab -l && lsb_release -a && getent hosts localhost && lsattr /etc/hosts',
     'env && hostnamectl status && timedatectl status && dmesg -T && sort /etc/hosts && xxd -l 64 /etc/hosts',
     'hostname -f && date -Iseconds && arp -an && route -n && tree -L 2 /etc && rg -i root /etc/passwd',
+    'printf "%s\\n" ok && blkid && vmstat && vmstat 1 2 && iostat -xz 1 2 && sar 1 2',
     'ss -tulnp 2>&1 | head -n 20',
     'cat /etc/hostname > /dev/null'
   ])('allows safe read-only Bash command: %s', async (script) => {
@@ -90,6 +91,14 @@ describe('validateBashReadOnly (tree-sitter-bash WASM AST)', () => {
     'awk \'{ print "x" > "/tmp/out" }\' /etc/hosts',
     'awk \'{ print "x" | "sh" }\' /etc/hosts',
     'crontab -l /tmp/evil',
+    'printf -v PATH /tmp',
+    "printf -v 'a[$(id)]' 1",
+    'blkid -w /etc/crontab',
+    'sar -o /tmp/out 1 1',
+    'vmstat 1',
+    'iostat 1',
+    'mpstat 1',
+    'sar 1',
     'find /tmp -delete',
     'find /tmp -exec rm {} \\;',
     'sed -i "s/a/b/" /tmp/file',
