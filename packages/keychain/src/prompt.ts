@@ -11,7 +11,7 @@ async function readPipedText(): Promise<string> {
     .replace(/\r?\n$/, '')
 }
 
-function applySecretInput(current: string, text: string): string {
+export function applySecretInput(current: string, text: string): string {
   if (text.startsWith('\u001b')) {
     return current
   }

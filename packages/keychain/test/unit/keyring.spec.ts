@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import { buildStoreSecretHint, type SecretLookup } from '../../src'
 import { type KeyringEntryLike, KeyringSecretStore } from '../../src/keyring'
+import { applySecretInput } from '../../src/prompt'
 
 const LOOKUP: SecretLookup = {
   service: 'ssh-mcp',
@@ -67,5 +68,14 @@ describe('KeyringSecretStore', () => {
     expect(buildStoreSecretHint(LOOKUP, 'ssh-mcp --set-password app-01')).toContain(
       'ssh-mcp --set-password app-01'
     )
+  })
+
+  it('handles typing, backspace, and ignores ANSI escape sequences in secret prompt input', () => {
+    let value = ''
+    value = applySecretInput(value, 'abc')
+    value = applySecretInput(value, '\u001b[A')
+    value = applySecretInput(value, '\u007f')
+    value = applySecretInput(value, 'd\be')
+    expect(value).toBe('abe')
   })
 })
