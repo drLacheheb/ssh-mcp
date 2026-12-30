@@ -1,9 +1,20 @@
 {
-  "name": "ssh-mcp",
+  "name": "@drlacheheb/ssh-mcp",
   "version": "0.1.0",
-  "private": true,
   "description": "Unified AST-guarded SSH MCP server for Windows (PowerShell) and Linux (Bash) backed by the OS secure keychain",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "ssh",
+    "powershell",
+    "bash",
+    "tree-sitter",
+    "keychain"
+  ],
   "type": "module",
   "homepage": "https://github.com/drLacheheb/ssh-mcp",
   "repository": {
@@ -15,11 +26,12 @@
     "node": ">=22"
   },
   "bin": {
-    "ssh-mcp": "./dist/index.js"
+    "ssh-mcp": "dist/index.js"
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "build": "node build.ts",

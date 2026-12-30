@@ -5,8 +5,10 @@
   "description": "AST-guarded SSH MCP server monorepo for Windows (PowerShell) and Linux (Bash) backed by cross-platform OS keychain credentials",
   "scripts": {
     "build": "pnpm -r --if-present build",
-    "build:ssh": "pnpm --filter ssh-mcp build",
+    "build:ssh": "pnpm --filter @drlacheheb/ssh-mcp build",
     "release:pack": "pnpm build && node scripts/release/publish-mcp.ts --pack-only --out release",
+    "release:npm": "pnpm build && node scripts/release/publish-mcp.ts --publish-npm",
+    "release:npm:dry-run": "pnpm build && node scripts/release/publish-mcp.ts --publish-npm --dry-run",
     "test": "pnpm -r --if-present test && pnpm test:automation",
     "test:automation": "node --test scripts/release/*.test.ts",
     "test:coverage": "pnpm -r --if-present test:coverage",
