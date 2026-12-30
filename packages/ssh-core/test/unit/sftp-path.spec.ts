@@ -4,7 +4,10 @@ import { describe, expect, it } from 'vitest'
 import {
   assertTransferSizeLimit,
   DEFAULT_MAX_TRANSFER_BYTES,
+  matchWildcardGlob,
+  normalizeRemoteDirPath,
   normalizeRemotePath,
+  validateGlobPattern,
   validateLocalPath
 } from '../../src/sftp-path'
 
@@ -63,5 +66,32 @@ describe('sftp-path validation and normalization', () => {
     expect(() => {
       assertTransferSizeLimit(1025, 1024, '/tmp/file.bin')
     }).toThrow(McpDomainError)
+  })
+
+  it('normalizes Windows and Linux remote directory paths including roots and trailing slashes', () => {
+    expect(normalizeRemoteDirPath('C:\\', 'windows')).toBe('/C:/')
+    expect(normalizeRemoteDirPath('C:/Logs/', 'windows')).toBe('/C:/Logs')
+    expect(normalizeRemoteDirPath('/C:/ProgramData/App/', 'windows')).toBe('/C:/ProgramData/App')
+    expect(normalizeRemoteDirPath('/', 'linux')).toBe('/')
+    expect(normalizeRemoteDirPath('/var/log/', 'linux')).toBe('/var/log')
+
+    for (const bad of ['C:Logs', 'Logs', '/var/log', 'C:\\Logs\\..\\secret']) {
+      expect(() => normalizeRemoteDirPath(bad, 'windows')).toThrow(McpDomainError)
+    }
+    for (const bad of ['var/log', '/var/../etc', '', '/tmp/a\0b']) {
+      expect(() => normalizeRemoteDirPath(bad, 'linux')).toThrow(McpDomainError)
+    }
+  })
+
+  it('validates and matches wildcard globs with case sensitivity options', () => {
+    expect(validateGlobPattern('  *.log  ')).toBe('*.log')
+    for (const bad of ['', '   ', 'dir/*.log', 'dir\\*.log', 'a\0b', 'a'.repeat(129)]) {
+      expect(() => validateGlobPattern(bad)).toThrow(McpDomainError)
+    }
+
+    expect(matchWildcardGlob('app-01.log', 'app-??.log', false)).toBe(true)
+    expect(matchWildcardGlob('APP.LOG', '*.log', false)).toBe(false)
+    expect(matchWildcardGlob('APP.LOG', '*.log', true)).toBe(true)
+    expect(matchWildcardGlob('error.txt', '*.log', true)).toBe(false)
   })
 })

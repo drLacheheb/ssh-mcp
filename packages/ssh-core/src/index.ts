@@ -13,12 +13,20 @@ export { redactSecrets, truncateOutput, type TruncateResult } from './redact'
 export {
   assertTransferSizeLimit,
   DEFAULT_MAX_TRANSFER_BYTES,
+  matchWildcardGlob,
+  normalizeRemoteDirPath,
   normalizeRemotePath,
+  validateGlobPattern,
   validateLocalPath
 } from './sftp-path'
 export type {
   ISshFileTransfer,
   ISshTransport,
+  SftpDirEntry,
+  SftpDirEntryType,
+  SftpListDirOptions,
+  SftpListDirResult,
+  SftpListDirSort,
   SftpReadFileOptions,
   SftpReadFileResult,
   SftpTransferOptions,

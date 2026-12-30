@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import { Readable, Writable } from 'node:stream'
 
 import type { ISecretStore } from '@ssh-mcp/keychain'
-import type { Client, SFTPWrapper } from 'ssh2'
+import type { Client, FileEntryWithStats, SFTPWrapper } from 'ssh2'
 
 import { DEFAULT_KEYCHAIN_SERVICE, type SshHostProfile } from '../../src'
 
@@ -27,9 +27,12 @@ export const WIN_PROFILE: SshHostProfile = {
 export interface FakeSftpConfig {
   readonly files?: Map<string, Buffer>
   readonly dirs?: Set<string>
+  readonly dirEntries?: Map<string, readonly FileEntryWithStats[]>
   readonly readError?: Error
   readonly writeError?: Error
   readonly statError?: Error
+  readonly readdirError?: Error
+  readonly closeOnReaddir?: boolean
   readonly readChunkSize?: number
   readonly customReadStream?: (remotePath: string) => Readable
 }
@@ -113,14 +116,32 @@ function createFakeReadStream(files: Map<string, Buffer>, cfg: FakeSftpConfig) {
   }
 }
 
+function createFakeReaddir(emitter: EventEmitter, cfg: FakeSftpConfig) {
+  return (remotePath: string, cb: (err?: Error, list?: readonly FileEntryWithStats[]) => void) => {
+    if (cfg.closeOnReaddir) {
+      queueMicrotask(() => {
+        emitter.emit('close')
+      })
+      return
+    }
+    if (cfg.readdirError) {
+      cb(cfg.readdirError)
+      return
+    }
+    cb(undefined, cfg.dirEntries?.get(remotePath) ?? [])
+  }
+}
+
 export function buildFakeSftp(cfg: FakeSftpConfig) {
   const files = cfg.files ?? new Map<string, Buffer>()
   const dirs = cfg.dirs ?? new Set<string>()
   const unlinked: string[] = []
   let ended = false
 
-  const sftp = Object.assign(new EventEmitter(), {
+  const sftpEvents = new EventEmitter()
+  const sftp = Object.assign(sftpEvents, {
     stat: createFakeStat(files, dirs, cfg.statError),
+    readdir: createFakeReaddir(sftpEvents, cfg),
     createReadStream: createFakeReadStream(files, cfg),
     createWriteStream: createFakeWriteStream(files, cfg.writeError),
     unlink(remotePath: string, cb: (err?: Error) => void) {

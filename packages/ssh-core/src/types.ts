@@ -71,8 +71,38 @@ export interface SftpReadFileResult {
   readonly durationMs: number
 }
 
+export type SftpDirEntryType = 'file' | 'directory' | 'symlink' | 'other'
+
+export type SftpListDirSort = 'name' | 'modified' | 'size'
+
+export interface SftpDirEntry {
+  readonly name: string
+  readonly type: SftpDirEntryType
+  readonly size: number
+  readonly modifiedAt?: string | undefined
+}
+
+export interface SftpListDirOptions {
+  readonly remotePath: string
+  readonly glob?: string | undefined
+  readonly limit?: number | undefined
+  readonly sortBy?: SftpListDirSort | undefined
+  readonly timeoutMs?: number | undefined
+}
+
+export interface SftpListDirResult {
+  readonly hostAlias: string
+  readonly remotePath: string
+  readonly totalMatched: number
+  readonly returned: number
+  readonly truncated: boolean
+  readonly entries: readonly SftpDirEntry[]
+  readonly durationMs: number
+}
+
 export interface ISshFileTransfer {
   downloadFile(profile: SshHostProfile, options: SftpTransferOptions): Promise<SftpTransferResult>
   uploadFile(profile: SshHostProfile, options: SftpTransferOptions): Promise<SftpTransferResult>
   readFile(profile: SshHostProfile, options: SftpReadFileOptions): Promise<SftpReadFileResult>
+  listDir(profile: SshHostProfile, options: SftpListDirOptions): Promise<SftpListDirResult>
 }

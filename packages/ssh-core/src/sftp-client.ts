@@ -15,16 +15,21 @@ import {
   streamWithHash,
   unlinkRemoteQuietly
 } from './sftp-io'
+import { performListDir } from './sftp-list'
 import {
   assertTransferSizeLimit,
   DEFAULT_MAX_TRANSFER_BYTES,
+  normalizeRemoteDirPath,
   normalizeRemotePath,
+  validateGlobPattern,
   validateLocalPath
 } from './sftp-path'
 import { performReadFile } from './sftp-read'
 import { createDefaultClient, type SshConnectionConfig, withSshClient } from './ssh-connection'
 import type {
   ISshFileTransfer,
+  SftpListDirOptions,
+  SftpListDirResult,
   SftpReadFileOptions,
   SftpReadFileResult,
   SftpTransferOptions,
@@ -224,6 +229,23 @@ export class Ssh2FileTransfer implements ISshFileTransfer {
         maxScanBytes,
         timeoutMs,
         password,
+        startedAt
+      })
+    )
+  }
+
+  listDir(profile: SshHostProfile, options: SftpListDirOptions): Promise<SftpListDirResult> {
+    const remotePath = normalizeRemoteDirPath(options.remotePath, profile.os)
+    const glob = options.glob !== undefined ? validateGlobPattern(options.glob) : undefined
+    const timeoutMs = options.timeoutMs ?? this.#defaultTimeoutMs
+    return this.#withSftp({ profile, remotePath, timeoutMs }, ({ sftp, startedAt }) =>
+      performListDir(sftp, {
+        profile,
+        remotePath,
+        ...(glob !== undefined ? { glob } : {}),
+        limit: options.limit ?? 100,
+        sortBy: options.sortBy ?? 'name',
+        timeoutMs,
         startedAt
       })
     )
