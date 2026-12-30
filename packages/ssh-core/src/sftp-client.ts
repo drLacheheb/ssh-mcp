@@ -194,7 +194,9 @@ export class Ssh2FileTransfer implements ISshFileTransfer {
   ): Promise<SftpTransferResult> {
     const req = this.#prepareRequest(profile, options)
     const overwritten = await checkLocalDownloadTarget(req.localPath, req.overwrite)
-    return this.#withSftp(req, (sftp, ctx) => performDownload(sftp, ctx, overwritten))
+    return this.#withSftp(req, ({ sftp, startedAt }) =>
+      performDownload(sftp, { ...req, startedAt }, overwritten)
+    )
   }
 
   async uploadFile(
@@ -203,7 +205,7 @@ export class Ssh2FileTransfer implements ISshFileTransfer {
   ): Promise<SftpTransferResult> {
     const req = this.#prepareRequest(profile, options)
     await checkLocalUploadSource(req.localPath, req.maxBytes)
-    return this.#withSftp(req, (sftp, ctx) => performUpload(sftp, ctx))
+    return this.#withSftp(req, ({ sftp, startedAt }) => performUpload(sftp, { ...req, startedAt }))
   }
 
   readFile(profile: SshHostProfile, options: SftpReadFileOptions): Promise<SftpReadFileResult> {
@@ -211,27 +213,20 @@ export class Ssh2FileTransfer implements ISshFileTransfer {
     const timeoutMs = options.timeoutMs ?? this.#defaultTimeoutMs
     const maxOutputBytes = options.maxOutputBytes ?? this.#defaultMaxOutputBytes
     const maxScanBytes = Math.min(this.#defaultMaxTransferBytes, MAX_READ_SCAN_BYTES)
-    return withSshClient(this.#connection, profile, async ({ client, password, startedAt }) => {
-      const sftp = await openSftp(client, timeoutMs)
-      try {
-        return await performReadFile(sftp, {
-          profile,
-          remotePath,
-          fromLine: options.fromLine ?? 1,
-          lines: options.lines ?? 100,
-          tail: options.tail ?? false,
-          maxOutputBytes,
-          maxScanBytes,
-          timeoutMs,
-          password,
-          startedAt
-        })
-      } catch (error: unknown) {
-        throw mapTransferError(error, remotePath, profile.alias)
-      } finally {
-        sftp.end()
-      }
-    })
+    return this.#withSftp({ profile, remotePath, timeoutMs }, ({ sftp, password, startedAt }) =>
+      performReadFile(sftp, {
+        profile,
+        remotePath,
+        fromLine: options.fromLine ?? 1,
+        lines: options.lines ?? 100,
+        tail: options.tail ?? false,
+        maxOutputBytes,
+        maxScanBytes,
+        timeoutMs,
+        password,
+        startedAt
+      })
+    )
   }
 
   #prepareRequest(profile: SshHostProfile, options: SftpTransferOptions): TransferRequest {
@@ -246,18 +241,30 @@ export class Ssh2FileTransfer implements ISshFileTransfer {
   }
 
   #withSftp<T>(
-    req: TransferRequest,
-    action: (sftp: SFTPWrapper, ctx: TransferSession) => Promise<T>
+    target: {
+      readonly profile: SshHostProfile
+      readonly remotePath: string
+      readonly timeoutMs: number
+    },
+    action: (session: {
+      readonly sftp: SFTPWrapper
+      readonly password: string
+      readonly startedAt: number
+    }) => Promise<T>
   ): Promise<T> {
-    return withSshClient(this.#connection, req.profile, async ({ client, startedAt }) => {
-      const sftp = await openSftp(client, req.timeoutMs)
-      try {
-        return await action(sftp, { ...req, startedAt })
-      } catch (error: unknown) {
-        throw mapTransferError(error, req.remotePath, req.profile.alias)
-      } finally {
-        sftp.end()
+    return withSshClient(
+      this.#connection,
+      target.profile,
+      async ({ client, password, startedAt }) => {
+        const sftp = await openSftp(client, target.timeoutMs)
+        try {
+          return await action({ sftp, password, startedAt })
+        } catch (error: unknown) {
+          throw mapTransferError(error, target.remotePath, target.profile.alias)
+        } finally {
+          sftp.end()
+        }
       }
-    })
+    )
   }
 }
