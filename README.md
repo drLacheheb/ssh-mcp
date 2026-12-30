@@ -7,7 +7,7 @@ Unified AST-guarded [Model Context Protocol (MCP)](https://modelcontextprotocol.
 ```text
 ssh-mcp/
 ├── apps/
-│   └── ssh-mcp/              # Unified SSH MCP server (ssh-mcp)
+│   └── ssh-mcp/              # Unified SSH MCP server (@drlacheheb/ssh-mcp, bin: ssh-mcp)
 ├── packages/
 │   ├── bash-core/            # @ssh-mcp/bash-core: tree-sitter-bash WASM AST validator + SSH runner
 │   ├── keychain/             # @ssh-mcp/keychain: cross-platform OS keychain (@napi-rs/keyring)
@@ -44,4 +44,6 @@ See [apps/ssh-mcp/README.md](apps/ssh-mcp/README.md) for OS keychain host setup 
 | `pnpm test:coverage`                | Run Vitest suites with V8 code coverage reports                            |
 | `pnpm build`                        | Build standalone `dist/index.js` + `.wasm` bundle for `apps/ssh-mcp`       |
 | `pnpm release:pack`                 | Build and pack `release/ssh-mcp.tgz` + `.sha256` locally                   |
+| `pnpm release:npm`                  | Build and publish `@drlacheheb/ssh-mcp` to npm (supports `-- --staged`)    |
+| `pnpm release:npm:dry-run`          | Build and dry-run npm publishing                                           |
 | `pnpm check`                        | Full verification gate (`format:check`, `typecheck`, `test`, `build`)      |

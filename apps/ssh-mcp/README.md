@@ -6,9 +6,17 @@ Unified AST-guarded SSH MCP server for Windows (PowerShell) and Linux (Bash) bac
 - **Automatic OS routing & hot-reload:** `ssh_list_hosts`, `ssh_run_readonly`, and `ssh_run_write` reload hosts live from the OS keychain on every call and automatically validate and run PowerShell (`tree-sitter-pwsh`) for Windows hosts and Bash (`tree-sitter-bash`) for Linux hosts.
 - **Read-only, confirmed write, and optional Linux `sudo`:** `ssh_run_readonly` validates scripts locally before SSH connects; `ssh_run_write` checks syntax locally, carries `destructiveHint: true`, and requires `confirm: true`. On Linux hosts, pass `sudo: true` to pipe the stored keychain password strictly over stdin to `sudo -S`.
 
-## 1. Install (GitHub Releases)
+## 1. Install (npm or GitHub Releases)
 
-Requires **Node.js `>= 22`** on Linux, macOS, or Windows:
+Requires **Node.js `>= 22`** on Linux, macOS, or Windows.
+
+From npm:
+
+```bash
+npm install -g @drlacheheb/ssh-mcp
+```
+
+Or from GitHub Releases (always points to the latest release):
 
 ```bash
 npm install -g https://github.com/drLacheheb/ssh-mcp/releases/latest/download/ssh-mcp.tgz
@@ -57,13 +65,15 @@ ssh-mcp --help
 ## Local Build & Release
 
 ```bash
-pnpm --filter ssh-mcp build
+pnpm --filter @drlacheheb/ssh-mcp build
 ```
 
-Publish a new release:
+Publish a new release (attaches `ssh-mcp.tgz` to GitHub Releases and stages `@drlacheheb/ssh-mcp` to npm via OIDC Trusted Publishing for 2FA approval):
 
 ```bash
-git tag v0.1.0
-git push origin main v0.1.0
-gh release create v0.1.0 --title v0.1.0 --notes "Release summary"
+git tag v0.1.1
+git push origin main v0.1.1
+gh release create v0.1.1 --title v0.1.1 --latest --notes "Release summary"
 ```
+
+After CI finishes, approve the staged npm version on npmjs.com (or run `npm stage list` and `npm stage approve <stage-id>`).
