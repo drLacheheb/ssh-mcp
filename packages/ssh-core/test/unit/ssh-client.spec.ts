@@ -80,4 +80,37 @@ describe('Ssh2Transport', () => {
     const result = await okTransport.testConnection(PROFILE)
     expect(result.durationMs).toBeGreaterThanOrEqual(0)
   })
+
+  it('reports non-zero exitCode and signal note when remote process is killed by a signal', async () => {
+    const emitter = new EventEmitter()
+    const stream = Object.assign(new EventEmitter(), {
+      stderr: new EventEmitter(),
+      end: () => undefined,
+      close: () => undefined
+    })
+    const fakeClient = Object.assign(emitter, {
+      connect() {
+        queueMicrotask(() => {
+          emitter.emit('ready')
+        })
+      },
+      exec(_cmd: string, cb: (err: Error | undefined, ch: unknown) => void) {
+        cb(undefined, stream)
+        queueMicrotask(() => {
+          stream.emit('close', null, 'KILL')
+        })
+      },
+      destroy: () => undefined,
+      end: () => undefined
+    }) as unknown as Client
+
+    const transport = new Ssh2Transport({
+      secrets: createSecretStore('demo-pass'),
+      clientFactory: () => fakeClient
+    })
+
+    const res = await transport.exec(PROFILE, { command: 'uptime' })
+    expect(res.exitCode).toBe(128)
+    expect(res.stderr).toContain('Process terminated by signal KILL.')
+  })
 })

@@ -27,6 +27,31 @@ function swallowError(): void {
   // Handled by active once/exec promise listeners; prevents uncaught EventEmitter crashes.
 }
 
+function buildStreamOutcome(
+  closeArgs: unknown[],
+  outChunks: readonly Buffer[],
+  errChunks: readonly Buffer[]
+): RawExecOutcome {
+  const [code, signalName] = closeArgs
+  const signalText =
+    typeof signalName === 'string' && signalName.length > 0 ? signalName : undefined
+  const rawErr = Buffer.concat(errChunks).toString('utf8')
+  let exitCode = 0
+  if (typeof code === 'number') {
+    exitCode = code
+  } else if (signalText) {
+    exitCode = 128
+  }
+  const suffix = signalText
+    ? `${rawErr.length > 0 && !rawErr.endsWith('\n') ? '\n' : ''}Process terminated by signal ${signalText}.\n`
+    : ''
+  return {
+    exitCode,
+    stdout: Buffer.concat(outChunks).toString('utf8'),
+    stderr: `${rawErr}${suffix}`
+  }
+}
+
 function collectStream(
   stream: ClientChannel,
   maxBytes: number,
@@ -55,11 +80,7 @@ function collectStream(
 
   const signal = AbortSignal.timeout(timeoutMs)
   return once(stream, 'close', { signal }).then(
-    ([code]: unknown[]) => ({
-      exitCode: typeof code === 'number' ? code : 0,
-      stdout: Buffer.concat(outChunks).toString('utf8'),
-      stderr: Buffer.concat(errChunks).toString('utf8')
-    }),
+    (closeArgs: unknown[]) => buildStreamOutcome(closeArgs, outChunks, errChunks),
     (err: unknown) => {
       stream.close()
       if (signal.aborted) {
