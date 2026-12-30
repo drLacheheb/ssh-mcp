@@ -6,8 +6,11 @@ import { pipeline } from 'node:stream/promises'
 import { McpDomainError } from '@ssh-mcp/mcp-kit/errors'
 import type { Client, SFTPWrapper, Stats } from 'ssh2'
 
+import { swallowError } from './ssh-connection'
+
 const SFTP_NO_SUCH_FILE = 2
 const SFTP_PERMISSION_DENIED = 3
+const UNLINK_CLEANUP_TIMEOUT_MS = 2_000
 
 function getErrorCode(error: unknown): unknown {
   return error && typeof error === 'object'
@@ -46,39 +49,60 @@ export function mapTransferError(error: unknown, remotePath: string, alias: stri
   return error
 }
 
+function handleLateSftp(err: Error | undefined, sftp: SFTPWrapper): void {
+  if (!err) {
+    sftp.on('error', swallowError)
+    sftp.end()
+  }
+}
+
+function attachSftpErrorGuards(client: Client, fail: (err: Error) => void): () => void {
+  const onError = (err: Error) => {
+    fail(err)
+  }
+  const onClose = () => {
+    fail(new Error('SSH connection closed while opening SFTP subsystem'))
+  }
+  client.once('error', onError)
+  client.once('close', onClose)
+  return () => {
+    client.off('error', onError)
+    client.off('close', onClose)
+  }
+}
+
 export function openSftp(client: Client, timeoutMs: number): Promise<SFTPWrapper> {
   return new Promise((resolve, reject) => {
+    let settled = false
     const finish = (cb: () => void) => {
+      if (settled) {
+        return
+      }
+      settled = true
       clearTimeout(timer)
-      client.off('error', onError)
-      client.off('close', onClose)
+      detach()
       cb()
     }
-    const timer = setTimeout(() => {
-      finish(() => {
-        reject(
-          new McpDomainError('NETWORK', `SFTP subsystem timed out after ${String(timeoutMs)}ms.`)
-        )
-      })
-    }, timeoutMs)
-    const onError = (err: Error) => {
+    const fail = (err: Error) => {
       finish(() => {
         reject(err)
       })
     }
-    const onClose = () => {
-      finish(() => {
-        reject(new Error('SSH connection closed while opening SFTP subsystem'))
-      })
-    }
-    client.once('error', onError)
-    client.once('close', onClose)
+    const timer = setTimeout(() => {
+      fail(new McpDomainError('NETWORK', `SFTP subsystem timed out after ${String(timeoutMs)}ms.`))
+    }, timeoutMs)
+    const detach = attachSftpErrorGuards(client, fail)
     client.sftp((err, sftp) => {
+      if (settled) {
+        handleLateSftp(err, sftp)
+        return
+      }
+      if (err) {
+        fail(err)
+        return
+      }
       finish(() => {
-        if (err) {
-          reject(err)
-          return
-        }
+        sftp.on('error', swallowError)
         resolve(sftp)
       })
     })
@@ -103,9 +127,24 @@ export function statRemote(sftp: SFTPWrapper, remotePath: string): Promise<Stats
 
 export function unlinkRemoteQuietly(sftp: SFTPWrapper, remotePath: string): Promise<void> {
   return new Promise((resolve) => {
-    sftp.unlink(remotePath, () => {
+    let settled = false
+    const done = () => {
+      if (settled) {
+        return
+      }
+      settled = true
+      clearTimeout(timer)
       resolve()
-    })
+    }
+    const timer = setTimeout(done, UNLINK_CLEANUP_TIMEOUT_MS)
+    timer.unref()
+    try {
+      sftp.unlink(remotePath, () => {
+        done()
+      })
+    } catch {
+      done()
+    }
   })
 }
 
