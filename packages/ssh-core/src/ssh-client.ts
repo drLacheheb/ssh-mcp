@@ -2,10 +2,15 @@ import { once } from 'node:events'
 
 import type { ISecretStore } from '@ssh-mcp/keychain'
 import { McpDomainError } from '@ssh-mcp/mcp-kit/errors'
-import { Client, type ClientChannel } from 'ssh2'
+import type { Client, ClientChannel } from 'ssh2'
 
-import { buildSecretLookup, buildStorePasswordHint } from './host-registry'
 import { redactSecrets, truncateOutput } from './redact'
+import {
+  createDefaultClient,
+  type SshConnectionConfig,
+  swallowError,
+  withSshClient
+} from './ssh-connection'
 import type { ISshTransport, SshExecOptions, SshExecResult, SshHostProfile } from './types'
 
 export interface Ssh2TransportOptions {
@@ -21,10 +26,6 @@ interface RawExecOutcome {
   readonly exitCode: number
   readonly stdout: string
   readonly stderr: string
-}
-
-function swallowError(): void {
-  // Handled by active once/exec promise listeners; prevents uncaught EventEmitter crashes.
 }
 
 function buildStreamOutcome(
@@ -127,24 +128,6 @@ function execOnClient(
   })
 }
 
-function mapSshError(error: unknown, profile: SshHostProfile, cliName?: string): McpDomainError {
-  if (error instanceof McpDomainError) {
-    return error
-  }
-  const message = error instanceof Error ? error.message : String(error)
-  if (/authentication|all configured authentication methods failed/i.test(message)) {
-    return new McpDomainError(
-      'AUTHENTICATION',
-      `SSH authentication failed for ${profile.username}@${profile.host}.`,
-      `Verify the stored keychain password. ${buildStorePasswordHint(profile, cliName)}`
-    )
-  }
-  return new McpDomainError(
-    'NETWORK',
-    `SSH error on ${profile.alias} (${profile.host}:${String(profile.port)}): ${message}`
-  )
-}
-
 function formatExecResult(
   profile: SshHostProfile,
   raw: RawExecOutcome,
@@ -164,115 +147,34 @@ function formatExecResult(
   }
 }
 
-function waitForReady(client: Client, timeoutMs: number): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      cleanup()
-      reject(new Error(`Timed out after ${String(timeoutMs)}ms waiting for SSH handshake`))
-    }, timeoutMs + 5_000)
-    const onReady = () => {
-      cleanup()
-      resolve()
-    }
-    const onError = (err: Error) => {
-      cleanup()
-      reject(err)
-    }
-    const onClose = () => {
-      cleanup()
-      reject(new Error('SSH connection closed before handshake completed'))
-    }
-    const cleanup = () => {
-      clearTimeout(timer)
-      client.off('ready', onReady)
-      client.off('error', onError)
-      client.off('close', onClose)
-    }
-    client.once('ready', onReady)
-    client.once('error', onError)
-    client.once('close', onClose)
-  })
-}
-
 export class Ssh2Transport implements ISshTransport {
-  readonly #secrets: ISecretStore
-  readonly #cliName: string | undefined
-  readonly #connectTimeoutMs: number
+  readonly #connection: SshConnectionConfig
   readonly #defaultExecTimeoutMs: number
   readonly #defaultMaxOutputBytes: number
-  readonly #clientFactory: () => Client
 
   constructor(options: Ssh2TransportOptions) {
-    this.#secrets = options.secrets
-    this.#cliName = options.cliName
-    this.#connectTimeoutMs = options.connectTimeoutMs ?? 15_000
+    this.#connection = {
+      secrets: options.secrets,
+      cliName: options.cliName,
+      connectTimeoutMs: options.connectTimeoutMs ?? 15_000,
+      clientFactory: options.clientFactory ?? createDefaultClient
+    }
     this.#defaultExecTimeoutMs = options.defaultExecTimeoutMs ?? 30_000
     this.#defaultMaxOutputBytes = options.defaultMaxOutputBytes ?? 16 * 1024
-    this.#clientFactory = options.clientFactory ?? (() => new Client())
   }
 
-  async #requirePassword(profile: SshHostProfile): Promise<string> {
-    const password = await this.#secrets.getSecret(buildSecretLookup(profile))
-    if (!password) {
-      throw new McpDomainError(
-        'AUTHENTICATION',
-        `No SSH password found in OS keychain for host "${profile.alias}" (user "${profile.username}").`,
-        buildStorePasswordHint(profile, this.#cliName)
-      )
-    }
-    return password
+  testConnection(profile: SshHostProfile): Promise<{ readonly durationMs: number }> {
+    return withSshClient(this.#connection, profile, ({ startedAt }) =>
+      Promise.resolve({ durationMs: Date.now() - startedAt })
+    )
   }
 
-  async testConnection(profile: SshHostProfile): Promise<{ readonly durationMs: number }> {
-    const password = await this.#requirePassword(profile)
-    const startedAt = Date.now()
-    const client = this.#clientFactory()
-    client.on('error', swallowError)
-    try {
-      const ready = waitForReady(client, this.#connectTimeoutMs)
-      client.connect({
-        host: profile.host,
-        port: profile.port,
-        username: profile.username,
-        password,
-        readyTimeout: this.#connectTimeoutMs
-      })
-      await ready
-      return { durationMs: Date.now() - startedAt }
-    } catch (error: unknown) {
-      client.destroy()
-      throw mapSshError(error, profile, this.#cliName)
-    } finally {
-      client.end()
-    }
-  }
-
-  async exec(profile: SshHostProfile, options: SshExecOptions): Promise<SshExecResult> {
-    const password = await this.#requirePassword(profile)
-    const startedAt = Date.now()
-    const client = this.#clientFactory()
-    client.on('error', swallowError)
+  exec(profile: SshHostProfile, options: SshExecOptions): Promise<SshExecResult> {
     const maxBytes = options.maxOutputBytes ?? this.#defaultMaxOutputBytes
     const timeoutMs = options.timeoutMs ?? this.#defaultExecTimeoutMs
-
-    try {
-      const ready = waitForReady(client, this.#connectTimeoutMs)
-      client.connect({
-        host: profile.host,
-        port: profile.port,
-        username: profile.username,
-        password,
-        readyTimeout: this.#connectTimeoutMs
-      })
-      await ready
-
+    return withSshClient(this.#connection, profile, async ({ client, password, startedAt }) => {
       const raw = await execOnClient(client, options, { maxBytes, timeoutMs })
       return formatExecResult(profile, raw, { password, maxBytes, startedAt })
-    } catch (error: unknown) {
-      client.destroy()
-      throw mapSshError(error, profile, this.#cliName)
-    } finally {
-      client.end()
-    }
+    })
   }
 }
