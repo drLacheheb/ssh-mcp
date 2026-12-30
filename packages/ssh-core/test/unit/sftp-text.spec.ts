@@ -55,14 +55,38 @@ describe('sftp-text helpers', () => {
     })
   })
 
-  it('caps RangeLineCollector output bytes and marks truncated', () => {
-    const collector = new RangeLineCollector(1, 10, 12)
-    collector.push('first-line-1234567890\nsecond-line\n')
-    expect(collector.isDone()).toBe(true)
-    const snap = collector.finish()
-    expect(snap.truncated).toBe(true)
-    expect(snap.hasMore).toBe(true)
-    expect(snap.content).toContain('first-line')
+  it('caps RangeLineCollector output without skipping paginated lines or injecting shell hints', () => {
+    const multi = new RangeLineCollector(1, 10, 15)
+    multi.push('1111111111\n2222222222\n3333333333\n')
+    expect(multi.isDone()).toBe(true)
+    expect(multi.finish()).toEqual({
+      fromLine: 1,
+      toLine: 1,
+      linesReturned: 1,
+      hasMore: true,
+      truncated: true,
+      content: '1111111111'
+    })
+
+    const nextPage = new RangeLineCollector(2, 10, 15)
+    nextPage.push('1111111111\n2222222222\n3333333333\n')
+    expect(nextPage.finish()).toMatchObject({
+      fromLine: 2,
+      toLine: 2,
+      linesReturned: 1,
+      content: '2222222222'
+    })
+
+    const singleOversized = new RangeLineCollector(1, 10, 10)
+    singleOversized.push('first-line-1234567890\nsecond-line\n')
+    expect(singleOversized.finish()).toEqual({
+      fromLine: 1,
+      toLine: 1,
+      linesReturned: 1,
+      hasMore: true,
+      truncated: true,
+      content: 'first-line'
+    })
   })
 
   it('slices tail lines with exact line numbers for full reads and trailing byte caps for large reads', () => {

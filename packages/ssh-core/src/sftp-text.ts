@@ -1,7 +1,5 @@
 import { McpDomainError } from '@ssh-mcp/mcp-kit/errors'
 
-import { truncateOutput } from './redact'
-
 export type DetectedTextEncoding = 'utf8' | 'utf16le'
 
 export interface DetectedChunkHeader {
@@ -24,12 +22,16 @@ function hasPrefix(chunk: Buffer, prefix: readonly number[]): boolean {
   return chunk.byteLength >= prefix.length && prefix.every((byte, idx) => chunk[idx] === byte)
 }
 
+export function isUtf16LeBom(chunk: Buffer): boolean {
+  return hasPrefix(chunk, [0xff, 0xfe])
+}
+
 export function detectTextEncoding(
   firstChunk: Buffer,
   atFileStart: boolean,
   remotePath: string
 ): DetectedChunkHeader {
-  if (atFileStart && hasPrefix(firstChunk, [0xff, 0xfe])) {
+  if (atFileStart && isUtf16LeBom(firstChunk)) {
     return { encoding: 'utf16le', payload: firstChunk.subarray(2) }
   }
   const hasUtf8Bom = atFileStart && hasPrefix(firstChunk, [0xef, 0xbb, 0xbf])
@@ -57,7 +59,25 @@ function splitNormalizedLines(text: string): readonly string[] {
   return lines
 }
 
+function truncateHeadUtf8(text: string, maxBytes: number): string {
+  if (maxBytes <= 0) {
+    return ''
+  }
+  const buf = Buffer.from(text, 'utf8')
+  if (buf.byteLength <= maxBytes) {
+    return text
+  }
+  let end = maxBytes
+  while (end > 0 && ((buf[end] ?? 0) & 0xc0) === 0x80) {
+    end -= 1
+  }
+  return buf.subarray(0, end).toString('utf8')
+}
+
 function truncateTailUtf8(text: string, maxBytes: number): string {
+  if (maxBytes <= 0) {
+    return ''
+  }
   const buf = Buffer.from(text, 'utf8')
   if (buf.byteLength <= maxBytes) {
     return text
@@ -201,17 +221,13 @@ export class RangeLineCollector {
         content: ''
       }
     }
-    const joined = this.#lines.join('\n')
-    const capped = this.#truncated
-      ? truncateOutput(joined, this.#maxBytes)
-      : { text: joined, truncated: false }
     return {
       fromLine: this.#fromLine,
       toLine: this.#fromLine + this.#lines.length - 1,
       linesReturned: this.#lines.length,
-      hasMore: this.#hasMore || capped.truncated,
-      truncated: this.#truncated || capped.truncated,
-      content: capped.text
+      hasMore: this.#hasMore,
+      truncated: this.#truncated,
+      content: this.#lines.join('\n')
     }
   }
 
@@ -241,7 +257,9 @@ export class RangeLineCollector {
       (this.#lines.length > 0 ? 1 : 0) +
       Buffer.byteLength(this.#partial, 'utf8')
     if (pendingBytes > this.#maxBytes) {
-      this.#lines.push(this.#partial)
+      if (this.#lines.length === 0) {
+        this.#lines.push(truncateHeadUtf8(this.#partial, this.#maxBytes))
+      }
       this.#partial = ''
       this.#truncated = true
       this.#hasMore = true
