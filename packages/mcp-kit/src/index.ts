@@ -25,7 +25,7 @@ export const IDEMPOTENT_WRITE_ANNOTATIONS = {
 export const DESTRUCTIVE_ANNOTATIONS = {
   readOnlyHint: false,
   destructiveHint: true,
-  idempotentHint: true
+  idempotentHint: false
 } as const
 
 export function structuredToolResult(data: Record<string, unknown>): CallToolResult {
