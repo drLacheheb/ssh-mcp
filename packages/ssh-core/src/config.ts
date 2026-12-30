@@ -122,7 +122,7 @@ export function readSshRuntimeConfig(
     hosts,
     keychainService,
     connectTimeoutMs: parseEnvInt(env.SSH_CONNECT_TIMEOUT_MS, 10_000),
-    maxOutputBytes: parseEnvInt(env.SSH_MAX_OUTPUT_BYTES, 64 * 1024)
+    maxOutputBytes: parseEnvInt(env.SSH_MAX_OUTPUT_BYTES, 16 * 1024)
   }
 }
 

@@ -44,11 +44,16 @@ export function resolveAllowedHost(
   const normalized = normalizeAlias(requestedAlias)
   const match = hosts.find((entry) => normalizeAlias(entry.alias) === normalized)
   if (!match) {
-    const allowed = hosts.map((entry) => entry.alias).join(', ') || '(none)'
+    const recovery =
+      hosts.length === 0
+        ? 'No hosts are configured yet. Ask the user to run ssh-mcp --add-host or configure SSH_HOSTS_FILE / SSH_HOSTS_JSON.'
+        : `Retry with one of the configured host aliases: ${hosts
+            .map((entry) => `${entry.alias} (${entry.os})`)
+            .join(', ')}. Call ssh_list_hosts for details.`
     throw new McpDomainError(
       'FORBIDDEN',
       `Host "${requestedAlias}" is not in the configured SSH host allowlist.`,
-      `Add a host with --add-host or configure SSH_HOSTS_FILE / SSH_HOSTS_JSON. Allowed aliases: ${allowed}.`
+      recovery
     )
   }
   return match

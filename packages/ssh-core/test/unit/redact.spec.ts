@@ -20,11 +20,11 @@ describe('redact and truncate', () => {
     expect(redacted).toContain('Authorization: Bearer [REDACTED]')
   })
 
-  it('truncates oversized output cleanly', () => {
+  it('truncates oversized output cleanly with byte counts and narrowing hint', () => {
     expect(truncateOutput('hello', 100)).toEqual({ text: 'hello', truncated: false })
     const result = truncateOutput('abcdefghij', 4)
     expect(result.truncated).toBe(true)
     expect(result.text).toContain('abcd')
-    expect(result.text).toContain('[truncated]')
+    expect(result.text).toContain('[truncated: 10 bytes total, limit 4')
   })
 })

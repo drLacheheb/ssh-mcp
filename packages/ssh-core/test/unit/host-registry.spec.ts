@@ -39,8 +39,18 @@ describe('host-registry', () => {
     })
   })
 
-  it('rejects hosts outside the explicit allowlist', () => {
+  it('rejects hosts outside the explicit allowlist with tailored recovery hints', () => {
+    const captureHint = (hosts: readonly SshHostProfile[]) => {
+      try {
+        resolveAllowedHost(hosts, 'unknown-host')
+      } catch (error: unknown) {
+        return error instanceof McpDomainError ? error.recoveryHint : undefined
+      }
+      return undefined
+    }
     expect(() => resolveAllowedHost(SAMPLE_HOSTS, 'unknown-host')).toThrow(McpDomainError)
+    expect(captureHint(SAMPLE_HOSTS)).toContain('win-01 (windows), linux-01 (linux)')
+    expect(captureHint([])).toContain('--add-host')
   })
 
   it('filters hosts by target OS and formats cross-platform keychain hint', () => {

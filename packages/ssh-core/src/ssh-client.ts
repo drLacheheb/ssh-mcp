@@ -130,8 +130,10 @@ function formatExecResult(
   raw: RawExecOutcome,
   meta: { readonly password: string; readonly maxBytes: number; readonly startedAt: number }
 ): SshExecResult {
-  const cleanOut = truncateOutput(redactSecrets(raw.stdout, [meta.password]), meta.maxBytes)
-  const cleanErr = truncateOutput(redactSecrets(raw.stderr, [meta.password]), meta.maxBytes)
+  const normOut = raw.stdout.replaceAll('\r\n', '\n')
+  const normErr = raw.stderr.replaceAll('\r\n', '\n')
+  const cleanOut = truncateOutput(redactSecrets(normOut, [meta.password]), meta.maxBytes)
+  const cleanErr = truncateOutput(redactSecrets(normErr, [meta.password]), meta.maxBytes)
   return {
     hostAlias: profile.alias,
     exitCode: raw.exitCode,
@@ -155,7 +157,7 @@ export class Ssh2Transport implements ISshTransport {
     this.#cliName = options.cliName
     this.#connectTimeoutMs = options.connectTimeoutMs ?? 15_000
     this.#defaultExecTimeoutMs = options.defaultExecTimeoutMs ?? 30_000
-    this.#defaultMaxOutputBytes = options.defaultMaxOutputBytes ?? 64 * 1024
+    this.#defaultMaxOutputBytes = options.defaultMaxOutputBytes ?? 16 * 1024
     this.#clientFactory = options.clientFactory ?? (() => new Client())
   }
 

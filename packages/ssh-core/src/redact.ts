@@ -37,5 +37,6 @@ export function truncateOutput(text: string, maxBytes: number): TruncateResult {
     return { text, truncated: false }
   }
   const sliced = buffer.subarray(0, maxBytes).toString('utf8')
-  return { text: `${sliced}\n...[truncated]`, truncated: true }
+  const suffix = `\n...[truncated: ${String(buffer.byteLength)} bytes total, limit ${String(maxBytes)}; narrow output with head/tail/grep or Select-Object -First]`
+  return { text: `${sliced}${suffix}`, truncated: true }
 }
