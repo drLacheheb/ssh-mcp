@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   appendFile,
@@ -48,6 +48,20 @@ async function runCli(binary: 'npm' | 'gh', args: string[], cwd: string): Promis
   return stdout.trim()
 }
 
+function runCliInteractive(binary: 'npm' | 'gh', args: string[], cwd: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(binary, args, { cwd, stdio: 'inherit' })
+    child.on('error', reject)
+    child.on('close', (code) => {
+      if (code === 0) {
+        resolve('')
+        return
+      }
+      reject(new Error(`${binary} ${args.join(' ')} exited with code ${String(code)}`))
+    })
+  })
+}
+
 interface AppManifest {
   readonly name?: unknown
   readonly version?: unknown
@@ -58,6 +72,17 @@ export interface DiscoveredMcpApp {
   readonly dir: string
   readonly name: string
   readonly version: string
+}
+
+export function packedTarballFilename(packageName: string, version: string): string {
+  const slug = packageName.replace(/^@/, '').replaceAll('/', '-')
+  return `${slug}-${version}.tgz`
+}
+
+export function releaseTarballName(packageName: string): string {
+  const slash = packageName.indexOf('/')
+  const unscoped = slash >= 0 ? packageName.slice(slash + 1) : packageName
+  return `${unscoped}.tgz`
 }
 
 export async function discoverMcpApps(appsRoot: string): Promise<DiscoveredMcpApp[]> {
@@ -82,6 +107,27 @@ export async function discoverMcpApps(appsRoot: string): Promise<DiscoveredMcpAp
   return apps.sort((a, b) => a.name.localeCompare(b.name))
 }
 
+async function withPublishableManifest<T>(
+  options: { app: DiscoveredMcpApp; versionOverride?: string | undefined },
+  action: (targetVersion: string) => Promise<T>
+): Promise<T> {
+  const manifestPath = path.join(options.app.dir, 'package.json')
+  const raw = await readFile(manifestPath, 'utf8')
+  const targetVersion = options.versionOverride ?? options.app.version
+  const parsed = JSON.parse(raw) as Record<string, unknown>
+  const { devDependencies: _dev, ...publishable } = parsed
+  await writeFile(
+    manifestPath,
+    `${JSON.stringify({ ...publishable, version: targetVersion }, null, 2)}\n`,
+    'utf8'
+  )
+  try {
+    return await action(targetVersion)
+  } finally {
+    await writeFile(manifestPath, raw, 'utf8')
+  }
+}
+
 async function writeTarballChecksum(outputDir: string, tarballName: string) {
   const tarballPath = path.join(outputDir, tarballName)
   const checksumName = `${tarballName}.sha256`
@@ -99,27 +145,13 @@ async function packSingleApp(options: {
   versionOverride?: string | undefined
   run: RunCommand
 }): Promise<PackedMcpAsset> {
-  const manifestPath = path.join(options.app.dir, 'package.json')
-  const raw = await readFile(manifestPath, 'utf8')
-  const targetVersion = options.versionOverride ?? options.app.version
-  if (options.versionOverride) {
-    const parsed = JSON.parse(raw) as Record<string, unknown>
-    await writeFile(
-      manifestPath,
-      `${JSON.stringify({ ...parsed, version: targetVersion }, null, 2)}\n`,
-      'utf8'
-    )
-  }
-  try {
+  const targetVersion = await withPublishableManifest(options, async (version) => {
     await options.run('npm', ['pack', '--pack-destination', options.outputDir], options.app.dir)
-  } finally {
-    if (options.versionOverride) {
-      await writeFile(manifestPath, raw, 'utf8')
-    }
-  }
-  const tarballName = `${options.app.name}.tgz`
+    return version
+  })
+  const tarballName = releaseTarballName(options.app.name)
   await rename(
-    path.join(options.outputDir, `${options.app.name}-${targetVersion}.tgz`),
+    path.join(options.outputDir, packedTarballFilename(options.app.name, targetVersion)),
     path.join(options.outputDir, tarballName)
   )
   const checksum = await writeTarballChecksum(options.outputDir, tarballName)
@@ -152,6 +184,42 @@ export async function packAllMcpApps(options: {
   return assets
 }
 
+export async function publishAppsToNpm(options: {
+  appsRoot: string
+  versionOverride?: string | undefined
+  staged?: boolean | undefined
+  dryRun?: boolean | undefined
+  otp?: string | undefined
+  run?: RunCommand | undefined
+}): Promise<{ readonly packageName: string; readonly version: string }[]> {
+  const run = options.run ?? runCli
+  const discovered = await discoverMcpApps(options.appsRoot)
+  if (discovered.length === 0) {
+    throw new Error(`No MCP apps with a bin entry found under ${options.appsRoot}`)
+  }
+  const args = options.staged
+    ? ['stage', 'publish', '--access', 'public']
+    : ['publish', '--access', 'public']
+  if (options.dryRun) {
+    args.push('--dry-run')
+  }
+  if (options.otp) {
+    args.push('--otp', options.otp)
+  }
+  const published: { readonly packageName: string; readonly version: string }[] = []
+  for (const app of discovered) {
+    const version = await withPublishableManifest(
+      { app, versionOverride: options.versionOverride },
+      async (targetVersion) => {
+        await run('npm', args, app.dir)
+        return targetVersion
+      }
+    )
+    published.push({ packageName: app.name, version })
+  }
+  return published
+}
+
 export async function publishMcpReleaseAssets(
   input: { ref: string; sha: string; appsRoot: string; repository?: string | undefined },
   run: RunCommand = runCli,
@@ -174,6 +242,12 @@ export async function publishMcpReleaseAssets(
       ['release', 'upload', tag, ...uploadFiles, '--repo', repo, '--clobber'],
       input.appsRoot
     )
+    await publishAppsToNpm({
+      appsRoot: input.appsRoot,
+      versionOverride: version,
+      staged: true,
+      run
+    })
     return { tag, version, assets }
   } finally {
     await rm(stagingDir, { recursive: true, force: true })
@@ -185,17 +259,26 @@ async function writeStepSummary(result: PublishMcpResult, repo: string): Promise
   if (!summaryPath) {
     return
   }
-  const lines = [`## SSH MCP Release Assets (${result.tag})`, '']
+  const lines = [`## SSH MCP Release (${result.tag})`, '']
   for (const asset of result.assets) {
     const url = `https://github.com/${repo}/releases/latest/download/${asset.tarballName}`
     lines.push(`- **${asset.packageName}** (\`${asset.tarballName}\`)`)
     lines.push(`  - SHA256: \`${asset.sha256}\``)
-    lines.push(`  - Install or update: \`npm install -g ${url}\``)
+    lines.push(
+      '  - npm: staged for 2FA approval (`npm stage list` -> `npm stage approve <stage-id>`)'
+    )
+    lines.push(`  - Install (npm, after approval): \`npm install -g ${asset.packageName}\``)
+    lines.push(`  - Install (GitHub Release): \`npm install -g ${url}\``)
   }
   await appendFile(summaryPath, `${lines.join('\n')}\n`)
 }
 
 function readFlagValue(args: readonly string[], flag: string): string | undefined {
+  const prefix = `${flag}=`
+  const inline = args.find((arg) => arg.startsWith(prefix))
+  if (inline) {
+    return inline.slice(prefix.length)
+  }
   const idx = args.indexOf(flag)
   return idx >= 0 ? args[idx + 1] : undefined
 }
@@ -209,6 +292,22 @@ async function runCliMain(): Promise<void> {
     for (const asset of assets) {
       console.info(`Packed ${asset.tarballName} (${asset.version}) -> ${asset.tarballPath}`)
       console.info(`  SHA256: ${asset.sha256}`)
+    }
+    return
+  }
+  if (args.includes('--publish-npm')) {
+    const staged = args.includes('--staged')
+    const published = await publishAppsToNpm({
+      appsRoot,
+      versionOverride: readFlagValue(args, '--version'),
+      staged,
+      dryRun: args.includes('--dry-run'),
+      otp: readFlagValue(args, '--otp'),
+      run: runCliInteractive
+    })
+    const verb = staged ? 'Staged' : 'Published'
+    for (const pkg of published) {
+      console.info(`${verb} ${pkg.packageName}@${pkg.version} on npm`)
     }
     return
   }

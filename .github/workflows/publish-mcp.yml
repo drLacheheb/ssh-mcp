@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   release-assets:
-    name: Build, verify, and attach MCP .tgz bundles to GitHub Release
+    name: Build, verify, attach GitHub Release assets, and stage to npm
     if: >-
       github.repository == 'drLacheheb/ssh-mcp' &&
       github.ref_type == 'tag' &&
@@ -21,6 +21,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -42,7 +43,7 @@ jobs:
       - name: Verify formatting, types, lint, tests, and bundles
         run: pnpm check
 
-      - name: Pack and attach MCP release tarballs to GitHub Release
+      - name: Pack, attach GitHub Release tarballs, and stage to npm
         run: node scripts/release/publish-mcp.ts
         env:
           GH_TOKEN: ${{ github.token }}
