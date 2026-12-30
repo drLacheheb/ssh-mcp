@@ -1,5 +1,7 @@
 import type {
   ISshFileTransfer,
+  SftpListDirOptions,
+  SftpListDirResult,
   SftpReadFileOptions,
   SftpReadFileResult,
   SftpTransferOptions,
@@ -32,10 +34,16 @@ export interface RecordedSftpRead {
   readonly options: SftpReadFileOptions
 }
 
+export interface RecordedSftpListDir {
+  readonly profile: SshHostProfile
+  readonly options: SftpListDirOptions
+}
+
 export class FakeSshShellGateway {
   readonly executions: RecordedSshExecution[] = []
   readonly transfers: RecordedSftpTransfer[] = []
   readonly reads: RecordedSftpRead[] = []
+  readonly dirListings: RecordedSftpListDir[] = []
   keychainReady = true
   nextResult: Partial<SshExecResult> = {}
 
@@ -47,7 +55,8 @@ export class FakeSshShellGateway {
   readonly fileTransfer: ISshFileTransfer = {
     downloadFile: (profile, options) => this.#recordTransfer('download', profile, options),
     uploadFile: (profile, options) => this.#recordTransfer('upload', profile, options),
-    readFile: (profile, options) => this.#recordRead(profile, options)
+    readFile: (profile, options) => this.#recordRead(profile, options),
+    listDir: (profile, options) => this.#recordListDir(profile, options)
   }
 
   hasKeychainPassword = (_profile: SshHostProfile): Promise<boolean> =>
@@ -109,6 +118,22 @@ export class FakeSshShellGateway {
       truncated: false,
       content: 'line-a\nline-b',
       durationMs: 8
+    })
+  }
+
+  #recordListDir(profile: SshHostProfile, options: SftpListDirOptions): Promise<SftpListDirResult> {
+    this.dirListings.push({ profile, options })
+    return Promise.resolve({
+      hostAlias: profile.alias,
+      remotePath: options.remotePath,
+      totalMatched: 2,
+      returned: 2,
+      truncated: false,
+      entries: [
+        { name: 'archive', type: 'directory', size: 0, modifiedAt: '2026-12-30T10:00:00.000Z' },
+        { name: 'app.log', type: 'file', size: 2048, modifiedAt: '2026-12-30T12:00:00.000Z' }
+      ],
+      durationMs: 6
     })
   }
 }

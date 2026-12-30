@@ -52,12 +52,13 @@ async function connectInMemoryMcp(
 }
 
 describe('Unified SSH MCP protocol surface', () => {
-  it('registers all six SSH and SFTP tools with annotations and outputSchema', async () => {
+  it('registers all seven SSH and SFTP tools with annotations and outputSchema', async () => {
     const { client, server } = await connectInMemoryMcp()
     try {
       const { tools } = await client.listTools()
       expect(tools.map((tool) => tool.name).sort()).toEqual([
         'ssh_download_file',
+        'ssh_list_dir',
         'ssh_list_hosts',
         'ssh_read_file',
         'ssh_run_readonly',
@@ -66,6 +67,12 @@ describe('Unified SSH MCP protocol surface', () => {
       ])
       expect(tools.every((tool) => Boolean(tool.outputSchema))).toBe(true)
 
+      const listDirTool = tools.find((tool) => tool.name === 'ssh_list_dir')
+      expect(listDirTool?.annotations).toMatchObject({
+        destructiveHint: false,
+        readOnlyHint: true,
+        idempotentHint: true
+      })
       const readTool = tools.find((tool) => tool.name === 'ssh_read_file')
       expect(readTool?.annotations).toMatchObject({
         destructiveHint: false,

@@ -155,4 +155,44 @@ describe('Unified SSH MCP file and SFTP tools', () => {
       await Promise.all([client.close(), server.close()])
     }
   })
+
+  it('supports cross-OS ssh_list_dir with glob, sorting, and path guards', async () => {
+    const { client, server, gateway } = await connectInMemoryMcp()
+    try {
+      const winDir = await client.callTool({
+        name: 'ssh_list_dir',
+        arguments: { host: 'win-01', path: 'C:\\Logs\\', glob: '*.log', sortBy: 'modified' }
+      })
+      expect(winDir.isError).not.toBe(true)
+      expect(winDir.structuredContent).toMatchObject({
+        host: 'win-01',
+        os: 'windows',
+        path: '/C:/Logs',
+        returned: 2
+      })
+
+      const linuxRoot = await client.callTool({
+        name: 'ssh_list_dir',
+        arguments: { host: 'linux-01', path: '/', limit: 20 }
+      })
+      expect(linuxRoot.isError).not.toBe(true)
+      expect(linuxRoot.structuredContent).toMatchObject({ host: 'linux-01', path: '/' })
+
+      const badGlob = await client.callTool({
+        name: 'ssh_list_dir',
+        arguments: { host: 'linux-01', path: '/var/log', glob: '../etc/*' }
+      })
+      expect(badGlob.isError).toBe(true)
+
+      const traversal = await client.callTool({
+        name: 'ssh_list_dir',
+        arguments: { host: 'linux-01', path: '/var/log/../../etc' }
+      })
+      expect(traversal.isError).toBe(true)
+
+      expect(gateway.dirListings).toHaveLength(2)
+    } finally {
+      await Promise.all([client.close(), server.close()])
+    }
+  })
 })

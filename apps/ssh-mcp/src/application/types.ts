@@ -1,5 +1,7 @@
 import type {
   ISshFileTransfer,
+  SftpDirEntry,
+  SftpListDirSort,
   SshExecResult,
   SshHostProfile,
   SshHostStatus,
@@ -99,6 +101,26 @@ export interface ReadFileOutput {
   readonly durationMs: number
 }
 
+export interface ListDirInput {
+  readonly host: string
+  readonly path: string
+  readonly glob?: string | undefined
+  readonly limit?: number | undefined
+  readonly sortBy?: SftpListDirSort | undefined
+  readonly timeoutSeconds?: number | undefined
+}
+
+export interface ListDirOutput {
+  readonly host: string
+  readonly os: SshTargetOs
+  readonly path: string
+  readonly totalMatched: number
+  readonly returned: number
+  readonly truncated: boolean
+  readonly entries: readonly SftpDirEntry[]
+  readonly durationMs: number
+}
+
 export interface SshUseCases {
   listHosts(): Promise<ListHostsOutput>
   runReadOnly(input: RunReadOnlyInput): Promise<RunSshOutput>
@@ -106,6 +128,7 @@ export interface SshUseCases {
   downloadFile(input: DownloadFileInput): Promise<FileTransferOutput>
   uploadFile(input: UploadFileInput): Promise<FileTransferOutput>
   readFile(input: ReadFileInput): Promise<ReadFileOutput>
+  listDir(input: ListDirInput): Promise<ListDirOutput>
 }
 
 export interface SshUseCasesDeps {

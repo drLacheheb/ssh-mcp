@@ -6,6 +6,8 @@ import {
   BaseRunInputSchema,
   DownloadFileInputSchema,
   FileTransferOutputSchema,
+  ListDirInputSchema,
+  ListDirOutputSchema,
   ListHostsOutputSchema,
   ReadFileInputSchema,
   ReadFileOutputSchema,
@@ -22,7 +24,7 @@ export interface SshMcpDependencies {
 const SERVER_INSTRUCTIONS = [
   'Unified SSH MCP server for Windows (PowerShell) and Linux (Bash) using OS keychain credentials (no .env or config passwords).',
   '1. Call ssh_list_hosts first to inspect configured host aliases, target OS, shell (powershell or bash), and keychain readiness.',
-  '2. Prefer ssh_read_file for bounded log or config reading on both Windows and Linux (use tail=true for recent log lines, or fromLine+lines to paginate).',
+  '2. Prefer ssh_list_dir and ssh_read_file for browsing directories and reading logs or configs on both Windows and Linux (use sortBy=modified and tail=true for recent logs).',
   '3. Prefer ssh_run_readonly for shell diagnostics. On Linux, pass sudo=true instead of writing sudo inside the script.',
   '4. Use ssh_run_write only for explicit state-changing tasks after confirming intent with the user (requires confirm=true).',
   '5. Use ssh_download_file to fetch remote files over SFTP and ssh_upload_file (requires confirm=true) to upload local files; both require full paths and refuse to overwrite unless overwrite=true.',
@@ -91,6 +93,34 @@ function registerTransferTools(server: McpServer, useCases: SshUseCases): void {
   )
 }
 
+function registerReadTools(server: McpServer, useCases: SshUseCases): void {
+  server.registerTool(
+    'ssh_list_dir',
+    {
+      title: 'List Remote Directory (Cross-OS SFTP)',
+      description:
+        'List files and subdirectories in a remote Windows or Linux directory over SFTP with optional wildcard glob filtering, sorting, and entry limit.',
+      inputSchema: ListDirInputSchema,
+      outputSchema: ListDirOutputSchema,
+      annotations: READ_ONLY_ANNOTATIONS
+    },
+    executeTool((args) => useCases.listDir(args))
+  )
+
+  server.registerTool(
+    'ssh_read_file',
+    {
+      title: 'Read Remote File Lines (Cross-OS)',
+      description:
+        'Read a bounded line range or tail of a remote text file over SFTP on Windows or Linux without writing shell commands. Rejects binary files and caps output size.',
+      inputSchema: ReadFileInputSchema,
+      outputSchema: ReadFileOutputSchema,
+      annotations: READ_ONLY_ANNOTATIONS
+    },
+    executeTool((args) => useCases.readFile(args))
+  )
+}
+
 export function createSshMcpServer(deps: SshMcpDependencies): McpServer {
   const server = new McpServer(
     { name: 'ssh', version: deps.serverVersion ?? '0.1.0' },
@@ -110,19 +140,7 @@ export function createSshMcpServer(deps: SshMcpDependencies): McpServer {
     executeTool(() => deps.useCases.listHosts())
   )
 
-  server.registerTool(
-    'ssh_read_file',
-    {
-      title: 'Read Remote File Lines (Cross-OS)',
-      description:
-        'Read a bounded line range or tail of a remote text file over SFTP on Windows or Linux without writing shell commands. Rejects binary files and caps output size.',
-      inputSchema: ReadFileInputSchema,
-      outputSchema: ReadFileOutputSchema,
-      annotations: READ_ONLY_ANNOTATIONS
-    },
-    executeTool((args) => deps.useCases.readFile(args))
-  )
-
+  registerReadTools(server, deps.useCases)
   registerRunTools(server, deps.useCases)
   registerTransferTools(server, deps.useCases)
 

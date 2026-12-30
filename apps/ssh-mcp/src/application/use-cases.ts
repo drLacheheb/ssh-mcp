@@ -1,15 +1,19 @@
 import { McpDomainError } from '@ssh-mcp/mcp-kit/errors'
 import {
   checkHostsKeychainStatus,
+  normalizeRemoteDirPath,
   normalizeRemotePath,
   resolveAllowedHost,
   type SshHostProfile,
+  validateGlobPattern,
   validateLocalPath
 } from '@ssh-mcp/ssh-core'
 
 import type {
   DownloadFileInput,
   FileTransferOutput,
+  ListDirInput,
+  ListDirOutput,
   ListHostsOutput,
   ReadFileInput,
   ReadFileOutput,
@@ -25,6 +29,8 @@ export type {
   DownloadFileInput,
   FileTransferOutput,
   IShellStrategy,
+  ListDirInput,
+  ListDirOutput,
   ListHostsOutput,
   ReadFileInput,
   ReadFileOutput,
@@ -42,6 +48,9 @@ const TRANSFER_TIMEOUT_BOUNDS = { defaultSec: 60, minSec: 5, maxSec: 300 } as co
 const DEFAULT_READ_LINES = 100
 const MIN_READ_LINES = 1
 const MAX_READ_LINES = 500
+const DEFAULT_LIST_LIMIT = 100
+const MIN_LIST_LIMIT = 1
+const MAX_LIST_LIMIT = 500
 
 function resolveTimeoutMs(
   timeoutSeconds: number | undefined,
@@ -225,6 +234,34 @@ async function runReadFile(deps: SshUseCasesDeps, input: ReadFileInput): Promise
   }
 }
 
+async function runListDir(deps: SshUseCasesDeps, input: ListDirInput): Promise<ListDirOutput> {
+  const limit = input.limit ?? DEFAULT_LIST_LIMIT
+  assertIntInRange(limit, { min: MIN_LIST_LIMIT, max: MAX_LIST_LIMIT, name: 'limit' })
+  const glob = input.glob !== undefined ? validateGlobPattern(input.glob) : undefined
+  const hosts = await deps.getHosts()
+  const profile = resolveAllowedHost(hosts, input.host)
+  const timeoutMs = resolveTimeoutMs(input.timeoutSeconds, EXEC_TIMEOUT_BOUNDS)
+  const remotePath = normalizeRemoteDirPath(input.path, profile.os)
+  const result = await deps.fileTransfer.listDir(profile, {
+    remotePath,
+    ...(glob !== undefined ? { glob } : {}),
+    limit,
+    sortBy: input.sortBy ?? 'name',
+    timeoutMs
+  })
+
+  return {
+    host: profile.alias,
+    os: profile.os,
+    path: result.remotePath,
+    totalMatched: result.totalMatched,
+    returned: result.returned,
+    truncated: result.truncated,
+    entries: result.entries,
+    durationMs: result.durationMs
+  }
+}
+
 export function createSshUseCases(deps: SshUseCasesDeps): SshUseCases {
   return {
     async listHosts(): Promise<ListHostsOutput> {
@@ -257,6 +294,10 @@ export function createSshUseCases(deps: SshUseCasesDeps): SshUseCases {
 
     readFile(input: ReadFileInput): Promise<ReadFileOutput> {
       return runReadFile(deps, input)
+    },
+
+    listDir(input: ListDirInput): Promise<ListDirOutput> {
+      return runListDir(deps, input)
     }
   }
 }

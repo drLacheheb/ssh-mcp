@@ -63,6 +63,63 @@ export const RunSshOutputSchema = {
   truncated: z.boolean()
 }
 
+export const ListDirInputSchema = {
+  host: z
+    .string()
+    .min(1)
+    .describe('Allowlisted host alias (call ssh_list_hosts to see configured hosts).'),
+  path: z
+    .string()
+    .min(1)
+    .describe('Full remote directory path (e.g. /var/log on Linux, C:/Logs or C:\\ on Windows).'),
+  glob: z
+    .string()
+    .min(1)
+    .max(128)
+    .optional()
+    .describe(
+      'Optional filename wildcard filter using * and ? (e.g. *.log or app-*.conf). Case-insensitive on Windows.'
+    ),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(500)
+    .optional()
+    .describe('Maximum number of entries to return (default 100, range 1 to 500).'),
+  sortBy: z
+    .enum(['name', 'modified', 'size'])
+    .optional()
+    .describe(
+      'Sort order: name (directories first, default), modified (newest first), or size (largest first).'
+    ),
+  timeoutSeconds: z
+    .number()
+    .int()
+    .min(5)
+    .max(90)
+    .optional()
+    .describe('Directory listing timeout in seconds (default 30, range 5 to 90).')
+}
+
+export const ListDirOutputSchema = {
+  host: z.string(),
+  os: z.enum(['windows', 'linux']),
+  path: z.string(),
+  totalMatched: z.number(),
+  returned: z.number(),
+  truncated: z.boolean(),
+  entries: z.array(
+    z.object({
+      name: z.string(),
+      type: z.enum(['file', 'directory', 'symlink', 'other']),
+      size: z.number(),
+      modifiedAt: z.string().optional()
+    })
+  ),
+  durationMs: z.number()
+}
+
 export const ReadFileInputSchema = {
   host: z
     .string()
