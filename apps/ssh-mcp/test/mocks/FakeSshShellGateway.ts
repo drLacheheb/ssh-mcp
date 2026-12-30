@@ -1,8 +1,7 @@
-import type { BashExecOptions } from '@ssh-mcp/bash-core'
-import type { PowerShellExecOptions } from '@ssh-mcp/powershell-core'
-import type { SshExecResult, SshHostProfile } from '@ssh-mcp/ssh-core'
+import type { SshExecResult, SshHostProfile, SshTargetOs } from '@ssh-mcp/ssh-core'
 
-import type { ISshShellGateway } from '../../src/application/use-cases'
+import type { ShellRunRequest } from '../../src/application/use-cases'
+import type { ShellExecutor } from '../../src/container'
 
 export interface RecordedSshExecution {
   readonly shell: 'powershell' | 'bash'
@@ -13,55 +12,39 @@ export interface RecordedSshExecution {
   readonly strict: boolean
 }
 
-export class FakeSshShellGateway implements ISshShellGateway {
+export class FakeSshShellGateway {
   readonly executions: RecordedSshExecution[] = []
   keychainReady = true
   nextResult: Partial<SshExecResult> = {}
 
-  executePowerShell(
-    profile: SshHostProfile,
-    validatedScript: string,
-    options: PowerShellExecOptions
+  readonly executors: Readonly<Record<SshTargetOs, ShellExecutor>> = {
+    windows: (req) => this.#record('powershell', req, 'WIN-01\n'),
+    linux: (req) => this.#record('bash', req, 'linux-01\n')
+  }
+
+  hasKeychainPassword = (_profile: SshHostProfile): Promise<boolean> =>
+    Promise.resolve(this.keychainReady)
+
+  #record(
+    shell: 'powershell' | 'bash',
+    req: ShellRunRequest,
+    defaultStdout: string
   ): Promise<SshExecResult> {
     this.executions.push({
-      shell: 'powershell',
-      profile,
-      validatedScript,
-      timeoutMs: options.timeoutMs,
-      sudo: false,
-      strict: options.stopOnError ?? false
+      shell,
+      profile: req.profile,
+      validatedScript: req.script,
+      timeoutMs: req.timeoutMs,
+      sudo: req.sudo,
+      strict: req.mode === 'write'
     })
-    return Promise.resolve(this.#result(profile, 'WIN-01\n'))
-  }
-
-  executeBash(
-    profile: SshHostProfile,
-    validatedScript: string,
-    options: BashExecOptions
-  ): Promise<SshExecResult> {
-    this.executions.push({
-      shell: 'bash',
-      profile,
-      validatedScript,
-      timeoutMs: options.timeoutMs,
-      sudo: options.sudo ?? false,
-      strict: options.strict ?? false
-    })
-    return Promise.resolve(this.#result(profile, 'linux-01\n'))
-  }
-
-  hasKeychainPassword(_profile: SshHostProfile): Promise<boolean> {
-    return Promise.resolve(this.keychainReady)
-  }
-
-  #result(profile: SshHostProfile, defaultStdout: string): SshExecResult {
-    return {
-      hostAlias: profile.alias,
+    return Promise.resolve({
+      hostAlias: req.profile.alias,
       exitCode: this.nextResult.exitCode ?? 0,
       stdout: this.nextResult.stdout ?? defaultStdout,
       stderr: this.nextResult.stderr ?? '',
       durationMs: this.nextResult.durationMs ?? 12,
       truncated: this.nextResult.truncated ?? false
-    }
+    })
   }
 }

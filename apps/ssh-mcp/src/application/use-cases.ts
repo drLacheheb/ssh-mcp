@@ -1,10 +1,4 @@
-import { type BashExecOptions, validateBashReadOnly, validateBashSyntax } from '@ssh-mcp/bash-core'
 import { McpDomainError } from '@ssh-mcp/mcp-kit/errors'
-import {
-  type PowerShellExecOptions,
-  validatePowerShellReadOnly,
-  validatePowerShellSyntax
-} from '@ssh-mcp/powershell-core'
 import {
   checkHostsKeychainStatus,
   resolveAllowedHost,
@@ -19,18 +13,20 @@ const DEFAULT_TIMEOUT_SECONDS = 30
 const MIN_TIMEOUT_SECONDS = 5
 const MAX_TIMEOUT_SECONDS = 90
 
-export interface ISshShellGateway {
-  executePowerShell(
-    profile: SshHostProfile,
-    validatedScript: string,
-    options: PowerShellExecOptions
-  ): Promise<SshExecResult>
-  executeBash(
-    profile: SshHostProfile,
-    validatedScript: string,
-    options: BashExecOptions
-  ): Promise<SshExecResult>
-  hasKeychainPassword(profile: SshHostProfile): Promise<boolean>
+export interface ShellRunRequest {
+  readonly profile: SshHostProfile
+  readonly script: string
+  readonly mode: 'read' | 'write'
+  readonly sudo: boolean
+  readonly timeoutMs: number
+}
+
+export interface IShellStrategy {
+  readonly shell: SshShellKind
+  readonly label: string
+  readonly supportsSudo: boolean
+  validate(script: string, mode: 'read' | 'write'): Promise<string>
+  execute(request: ShellRunRequest): Promise<SshExecResult>
 }
 
 export interface ListHostsOutput {
@@ -69,7 +65,8 @@ export interface SshUseCases {
 
 export interface SshUseCasesDeps {
   readonly getHosts: () => Promise<readonly SshHostProfile[]>
-  readonly gateway: ISshShellGateway
+  readonly hasKeychainPassword: (profile: SshHostProfile) => Promise<boolean>
+  readonly strategies: Readonly<Record<SshTargetOs, IShellStrategy>>
 }
 
 function resolveTimeoutMs(timeoutSeconds: number | undefined): number {
@@ -85,58 +82,21 @@ function resolveTimeoutMs(timeoutSeconds: number | undefined): number {
 
 async function validateWithHostContext(
   profile: SshHostProfile,
+  shellLabel: string,
   validate: () => Promise<string>
 ): Promise<string> {
   try {
     return await validate()
   } catch (error: unknown) {
     if (error instanceof McpDomainError) {
-      const shell = profile.os === 'windows' ? 'PowerShell' : 'Bash'
       throw new McpDomainError(
         error.code,
-        `Host "${profile.alias}" (${profile.os}/${shell}): ${error.message}`,
+        `Host "${profile.alias}" (${profile.os}/${shellLabel}): ${error.message}`,
         error.recoveryHint
       )
     }
     throw error
   }
-}
-
-async function executeForOs(
-  gateway: ISshShellGateway,
-  profile: SshHostProfile,
-  opts: {
-    readonly script: string
-    readonly mode: 'read' | 'write'
-    readonly sudo: boolean
-    readonly timeoutMs: number
-  }
-): Promise<SshExecResult> {
-  if (profile.os === 'windows') {
-    if (opts.sudo) {
-      throw new McpDomainError(
-        'VALIDATION',
-        `sudo=true is only supported on Linux hosts, not Windows host "${profile.alias}".`
-      )
-    }
-    const validated = await validateWithHostContext(profile, () =>
-      opts.mode === 'read'
-        ? validatePowerShellReadOnly(opts.script)
-        : validatePowerShellSyntax(opts.script)
-    )
-    return gateway.executePowerShell(profile, validated, {
-      timeoutMs: opts.timeoutMs,
-      stopOnError: opts.mode === 'write'
-    })
-  }
-  const validated = await validateWithHostContext(profile, () =>
-    opts.mode === 'read' ? validateBashReadOnly(opts.script) : validateBashSyntax(opts.script)
-  )
-  return gateway.executeBash(profile, validated, {
-    timeoutMs: opts.timeoutMs,
-    sudo: opts.sudo,
-    strict: opts.mode === 'write'
-  })
 }
 
 async function runValidatedScript(
@@ -148,8 +108,21 @@ async function runValidatedScript(
   const profile = resolveAllowedHost(hosts, input.host)
   const timeoutMs = resolveTimeoutMs(input.timeoutSeconds)
   const useSudo = input.sudo ?? false
-  const result = await executeForOs(deps.gateway, profile, {
-    script: input.script,
+  const strategy = deps.strategies[profile.os]
+
+  if (useSudo && !strategy.supportsSudo) {
+    throw new McpDomainError(
+      'VALIDATION',
+      `sudo=true is not supported on ${profile.os} host "${profile.alias}".`
+    )
+  }
+
+  const validatedScript = await validateWithHostContext(profile, strategy.label, () =>
+    strategy.validate(input.script, mode)
+  )
+  const result = await strategy.execute({
+    profile,
+    script: validatedScript,
     mode,
     sudo: useSudo,
     timeoutMs
@@ -158,7 +131,7 @@ async function runValidatedScript(
   return {
     host: profile.alias,
     os: profile.os,
-    shell: profile.os === 'windows' ? 'powershell' : 'bash',
+    shell: strategy.shell,
     mode,
     sudo: useSudo,
     exitCode: result.exitCode,
@@ -175,7 +148,7 @@ export function createSshUseCases(deps: SshUseCasesDeps): SshUseCases {
       const configuredHosts = await deps.getHosts()
       const hosts = await checkHostsKeychainStatus(
         configuredHosts,
-        (profile) => deps.gateway.hasKeychainPassword(profile),
+        deps.hasKeychainPassword,
         'ssh-mcp'
       )
       return { hosts }

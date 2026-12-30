@@ -37,7 +37,11 @@ async function connectInMemoryMcp(
       connectTimeoutMs: 5_000,
       maxOutputBytes: 64 * 1024
     },
-    { gateway, ...(getHosts ? { getHosts } : {}) }
+    {
+      executors: gateway.executors,
+      hasKeychainPassword: gateway.hasKeychainPassword,
+      ...(getHosts ? { getHosts } : {})
+    }
   )
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
   const client = new Client({ name: 'test-client', version: '1.0.0' })

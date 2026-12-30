@@ -1,22 +1,39 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { validateBashReadOnly, validateBashSyntax } from '@ssh-mcp/bash-core'
 import { SshBashRunner } from '@ssh-mcp/bash-core/ssh'
 import type { ISecretStore } from '@ssh-mcp/keychain'
 import { KeyringSecretStore } from '@ssh-mcp/keychain/keyring'
 import { readPackageVersion } from '@ssh-mcp/mcp-kit/version'
+import { validatePowerShellReadOnly, validatePowerShellSyntax } from '@ssh-mcp/powershell-core'
 import { SshPowerShellRunner } from '@ssh-mcp/powershell-core/ssh'
-import { buildSecretLookup, type SshHostProfile } from '@ssh-mcp/ssh-core'
+import {
+  buildSecretLookup,
+  type SshExecResult,
+  type SshHostProfile,
+  type SshTargetOs
+} from '@ssh-mcp/ssh-core'
 import { resolveRuntimeHosts, type SshRuntimeConfig } from '@ssh-mcp/ssh-core/config'
 import { Ssh2Transport } from '@ssh-mcp/ssh-core/ssh'
 
-import { createSshUseCases, type ISshShellGateway } from './application/use-cases'
+import {
+  createSshUseCases,
+  type IShellStrategy,
+  type ShellRunRequest
+} from './application/use-cases'
 import { createSshMcpServer } from './presentation/mcp-server'
 
+export type ShellExecutor = (request: ShellRunRequest) => Promise<SshExecResult>
+
 export interface SshContainerOverrides {
-  readonly gateway?: ISshShellGateway | undefined
+  readonly executors?: Readonly<Record<SshTargetOs, ShellExecutor>> | undefined
+  readonly hasKeychainPassword?: ((profile: SshHostProfile) => Promise<boolean>) | undefined
   readonly getHosts?: (() => Promise<readonly SshHostProfile[]>) | undefined
 }
 
-function buildDefaultGateway(config: SshRuntimeConfig, secrets: ISecretStore): ISshShellGateway {
+function buildDefaultExecutors(
+  config: SshRuntimeConfig,
+  secrets: ISecretStore
+): Readonly<Record<SshTargetOs, ShellExecutor>> {
   const transport = new Ssh2Transport({
     secrets,
     cliName: 'ssh-mcp',
@@ -25,7 +42,6 @@ function buildDefaultGateway(config: SshRuntimeConfig, secrets: ISecretStore): I
   })
   const powershell = new SshPowerShellRunner({
     transport,
-    secrets,
     maxOutputBytes: config.maxOutputBytes
   })
   const bash = new SshBashRunner({
@@ -36,10 +52,40 @@ function buildDefaultGateway(config: SshRuntimeConfig, secrets: ISecretStore): I
   })
 
   return {
-    executePowerShell: (profile, script, options) =>
-      powershell.executeScript(profile, script, options),
-    executeBash: (profile, script, options) => bash.executeScript(profile, script, options),
-    hasKeychainPassword: (profile) => secrets.hasSecret(buildSecretLookup(profile))
+    windows: (req) =>
+      powershell.executeScript(req.profile, req.script, {
+        timeoutMs: req.timeoutMs,
+        stopOnError: req.mode === 'write'
+      }),
+    linux: (req) =>
+      bash.executeScript(req.profile, req.script, {
+        timeoutMs: req.timeoutMs,
+        sudo: req.sudo,
+        strict: req.mode === 'write'
+      })
+  }
+}
+
+function createShellStrategies(
+  executors: Readonly<Record<SshTargetOs, ShellExecutor>>
+): Readonly<Record<SshTargetOs, IShellStrategy>> {
+  return {
+    windows: {
+      shell: 'powershell',
+      label: 'PowerShell',
+      supportsSudo: false,
+      validate: (script, mode) =>
+        mode === 'read' ? validatePowerShellReadOnly(script) : validatePowerShellSyntax(script),
+      execute: executors.windows
+    },
+    linux: {
+      shell: 'bash',
+      label: 'Bash',
+      supportsSudo: true,
+      validate: (script, mode) =>
+        mode === 'read' ? validateBashReadOnly(script) : validateBashSyntax(script),
+      execute: executors.linux
+    }
   }
 }
 
@@ -48,7 +94,10 @@ export function buildSshMcpServer(
   overrides: SshContainerOverrides = {}
 ): McpServer {
   const secrets = new KeyringSecretStore()
-  const gateway = overrides.gateway ?? buildDefaultGateway(config, secrets)
+  const executors = overrides.executors ?? buildDefaultExecutors(config, secrets)
+  const hasKeychainPassword =
+    overrides.hasKeychainPassword ??
+    ((profile: SshHostProfile) => secrets.hasSecret(buildSecretLookup(profile)))
   const getHosts =
     overrides.getHosts ??
     (config.hosts.length > 0
@@ -57,6 +106,10 @@ export function buildSshMcpServer(
 
   return createSshMcpServer({
     serverVersion: readPackageVersion(new URL('../package.json', import.meta.url)),
-    useCases: createSshUseCases({ getHosts, gateway })
+    useCases: createSshUseCases({
+      getHosts,
+      hasKeychainPassword,
+      strategies: createShellStrategies(executors)
+    })
   })
 }
