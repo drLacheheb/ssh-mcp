@@ -244,6 +244,14 @@ describe('handleSshHostCli', () => {
       await expect(handleSshHostCli(['--unknown-flag'], ctx, { store })).rejects.toThrow(
         McpDomainError
       )
+      const badAlias = ['bad alias/name', 'linux', '192.0.2.30', '', 'ops', '']
+      await expect(
+        handleSshHostCli(['--add-host'], ctx, {
+          store,
+          readLine: () => Promise.resolve(badAlias.shift() ?? ''),
+          readSecret: () => Promise.resolve('pass')
+        })
+      ).rejects.toThrow(McpDomainError)
     } finally {
       infoSpy.mockRestore()
     }

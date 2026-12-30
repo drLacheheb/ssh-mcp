@@ -113,4 +113,37 @@ describe('Ssh2Transport', () => {
     expect(res.exitCode).toBe(128)
     expect(res.stderr).toContain('Process terminated by signal KILL.')
   })
+
+  it('reports non-zero exitCode when SSH channel closes without exit status', async () => {
+    const emitter = new EventEmitter()
+    const stream = Object.assign(new EventEmitter(), {
+      stderr: new EventEmitter(),
+      end: () => undefined,
+      close: () => undefined
+    })
+    const fakeClient = Object.assign(emitter, {
+      connect() {
+        queueMicrotask(() => {
+          emitter.emit('ready')
+        })
+      },
+      exec(_cmd: string, cb: (err: Error | undefined, ch: unknown) => void) {
+        cb(undefined, stream)
+        queueMicrotask(() => {
+          stream.emit('close', null, undefined)
+        })
+      },
+      destroy: () => undefined,
+      end: () => undefined
+    }) as unknown as Client
+
+    const transport = new Ssh2Transport({
+      secrets: createSecretStore('demo-pass'),
+      clientFactory: () => fakeClient
+    })
+
+    const res = await transport.exec(PROFILE, { command: 'uptime' })
+    expect(res.exitCode).toBe(1)
+    expect(res.stderr).toContain('SSH channel closed without exit status.')
+  })
 })

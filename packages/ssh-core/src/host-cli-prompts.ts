@@ -20,11 +20,16 @@ const OsSchema = z
   .transform((value) => value.toLowerCase())
   .pipe(z.enum(['windows', 'linux']))
 
+const ALIAS_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/i
+
 const HostInputSchema = z.object({
   alias: z
     .string()
     .trim()
-    .min(1)
+    .regex(
+      ALIAS_PATTERN,
+      'Alias must start with a letter or digit and use only letters, numbers, ".", "_", or "-".'
+    )
     .transform((value) => normalizeAlias(value)),
   os: OsSchema,
   host: z.string().trim().min(1),

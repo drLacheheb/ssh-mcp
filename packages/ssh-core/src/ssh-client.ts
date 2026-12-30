@@ -36,19 +36,18 @@ function buildStreamOutcome(
   const signalText =
     typeof signalName === 'string' && signalName.length > 0 ? signalName : undefined
   const rawErr = Buffer.concat(errChunks).toString('utf8')
-  let exitCode = 0
+  const pad = rawErr.length > 0 && !rawErr.endsWith('\n') ? '\n' : ''
   if (typeof code === 'number') {
-    exitCode = code
-  } else if (signalText) {
-    exitCode = 128
+    return { exitCode: code, stdout: Buffer.concat(outChunks).toString('utf8'), stderr: rawErr }
   }
-  const suffix = signalText
-    ? `${rawErr.length > 0 && !rawErr.endsWith('\n') ? '\n' : ''}Process terminated by signal ${signalText}.\n`
-    : ''
+  const exitCode = signalText ? 128 : 1
+  const note = signalText
+    ? `${pad}Process terminated by signal ${signalText}.\n`
+    : `${pad}SSH channel closed without exit status.\n`
   return {
     exitCode,
     stdout: Buffer.concat(outChunks).toString('utf8'),
-    stderr: `${rawErr}${suffix}`
+    stderr: `${rawErr}${note}`
   }
 }
 
