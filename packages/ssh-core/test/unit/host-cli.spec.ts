@@ -234,6 +234,16 @@ describe('handleSshHostCli', () => {
       })
       const updated = await resolveRuntimeHosts(config, store)
       expect(updated.find((h) => h.alias === 'linux-01')?.host).toBe('192.0.2.25')
+
+      await expect(
+        handleSshHostCli(['--test-host', 'linux-01'], ctx, {
+          store,
+          testConnection: () => Promise.resolve({ durationMs: 42 })
+        })
+      ).resolves.toBe(true)
+      await expect(handleSshHostCli(['--unknown-flag'], ctx, { store })).rejects.toThrow(
+        McpDomainError
+      )
     } finally {
       infoSpy.mockRestore()
     }

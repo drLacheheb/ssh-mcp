@@ -1,6 +1,7 @@
 import process from 'node:process'
 
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { McpDomainError } from '@ssh-mcp/mcp-kit/errors'
 import { readPackageVersion } from '@ssh-mcp/mcp-kit/version'
 import { handleSshHostCli } from '@ssh-mcp/ssh-core/cli'
 
@@ -25,6 +26,10 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  console.error('SSH MCP server failed:', error)
+  if (error instanceof McpDomainError) {
+    console.error(error.formatForAgent())
+  } else {
+    console.error('SSH MCP server failed:', error)
+  }
   process.exit(1)
 })

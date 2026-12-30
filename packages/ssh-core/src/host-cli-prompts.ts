@@ -10,6 +10,8 @@ export interface SshHostCliDeps {
   readonly store?: ISecretStore | undefined
   readonly readLine?: ((prompt: string) => Promise<string>) | undefined
   readonly readSecret?: ((prompt: string) => Promise<string>) | undefined
+  readonly testConnection?:
+    ((profile: SshHostProfile) => Promise<{ readonly durationMs: number }>) | undefined
 }
 
 const OsSchema = z

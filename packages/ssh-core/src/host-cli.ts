@@ -16,6 +16,7 @@ import {
   syncEditedPassword
 } from './host-cli-prompts'
 import { buildSecretLookup, normalizeAlias, resolveAllowedHost } from './host-registry'
+import { Ssh2Transport } from './ssh-client'
 import type { SshHostProfile, SshTargetOs } from './types'
 
 export type { SshHostCliDeps } from './host-cli-prompts'
@@ -57,6 +58,7 @@ function printHelp(ctx: SshHostCliContext): void {
       '  --add-host                 Add or update an SSH host and password in the OS keychain',
       '  --edit-host <alias>        Edit a stored SSH host (press Enter to keep current values)',
       '  --list-hosts               List configured SSH hosts and keychain readiness',
+      '  --test-host <alias>        Test SSH login and keychain password for a host',
       '  --set-password <alias>     Update the stored OS keychain password for a host',
       '  --remove-host <alias>      Remove a host and its password from the OS keychain',
       '  --delete-password <alias>  Delete only the stored password for a host',
@@ -188,6 +190,27 @@ async function runDeletePassword(
   )
 }
 
+async function runTestHost(
+  input: { readonly alias: string; readonly ctx: SshHostCliContext },
+  store: ISecretStore,
+  deps: SshHostCliDeps
+): Promise<void> {
+  const hosts = await resolveRuntimeHosts(input.ctx.config, store, input.ctx.os)
+  const profile = resolveAllowedHost(hosts, input.alias)
+  const tester =
+    deps.testConnection ??
+    ((target: SshHostProfile) =>
+      new Ssh2Transport({
+        secrets: store,
+        cliName: input.ctx.cliName,
+        connectTimeoutMs: input.ctx.config.connectTimeoutMs
+      }).testConnection(target))
+  const { durationMs } = await tester(profile)
+  console.info(
+    `SSH connection OK for "${profile.alias}" [${profile.os}] (${profile.username}@${profile.host}:${String(profile.port)}) in ${String(durationMs)}ms.`
+  )
+}
+
 async function runHostCommand(
   args: readonly string[],
   ctx: SshHostCliContext,
@@ -205,6 +228,9 @@ async function runHostCommand(
     case '--list-hosts':
       await runListHosts(ctx, store)
       return true
+    case '--test-host':
+      await runTestHost({ alias: requireAlias(args, ctx, flag), ctx }, store, deps)
+      return true
     case '--set-password':
       await runSetPassword({ alias: requireAlias(args, ctx, flag), ctx }, store, deps)
       return true
@@ -215,7 +241,11 @@ async function runHostCommand(
       await runDeletePassword(requireAlias(args, ctx, flag), ctx, store)
       return true
     default:
-      return false
+      throw new McpDomainError(
+        'VALIDATION',
+        `Unknown option "${flag}".`,
+        `Run ${ctx.cliName} --help to see available options.`
+      )
   }
 }
 

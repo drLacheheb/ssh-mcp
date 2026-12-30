@@ -136,6 +136,7 @@ Run `ssh-mcp` with no flags to start the MCP server, or manage saved hosts from 
 --add-host                 Add or update a host and password in your OS keychain
 --edit-host <alias>        Edit a saved host (press Enter to keep current values)
 --list-hosts               List saved hosts and keychain status
+--test-host <alias>        Test SSH login and keychain password for a host
 --set-password <alias>     Change the saved password for a host
 --remove-host <alias>      Remove a host and its password
 --delete-password <alias>  Remove only the password for a host
