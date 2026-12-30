@@ -1,5 +1,7 @@
 import type {
   ISshFileTransfer,
+  SftpReadFileOptions,
+  SftpReadFileResult,
   SftpTransferOptions,
   SftpTransferResult,
   SshExecResult,
@@ -25,9 +27,15 @@ export interface RecordedSftpTransfer {
   readonly options: SftpTransferOptions
 }
 
+export interface RecordedSftpRead {
+  readonly profile: SshHostProfile
+  readonly options: SftpReadFileOptions
+}
+
 export class FakeSshShellGateway {
   readonly executions: RecordedSshExecution[] = []
   readonly transfers: RecordedSftpTransfer[] = []
+  readonly reads: RecordedSftpRead[] = []
   keychainReady = true
   nextResult: Partial<SshExecResult> = {}
 
@@ -38,7 +46,8 @@ export class FakeSshShellGateway {
 
   readonly fileTransfer: ISshFileTransfer = {
     downloadFile: (profile, options) => this.#recordTransfer('download', profile, options),
-    uploadFile: (profile, options) => this.#recordTransfer('upload', profile, options)
+    uploadFile: (profile, options) => this.#recordTransfer('upload', profile, options),
+    readFile: (profile, options) => this.#recordRead(profile, options)
   }
 
   hasKeychainPassword = (_profile: SshHostProfile): Promise<boolean> =>
@@ -81,6 +90,25 @@ export class FakeSshShellGateway {
       sha256: 'a'.repeat(64),
       overwritten: Boolean(options.overwrite),
       durationMs: 15
+    })
+  }
+
+  #recordRead(profile: SshHostProfile, options: SftpReadFileOptions): Promise<SftpReadFileResult> {
+    this.reads.push({ profile, options })
+    const fromLine = options.tail ? 91 : (options.fromLine ?? 1)
+    const lines = Math.min(options.lines ?? 100, 2)
+    return Promise.resolve({
+      hostAlias: profile.alias,
+      remotePath: options.remotePath,
+      mode: options.tail ? 'tail' : 'range',
+      fromLine,
+      toLine: fromLine + lines - 1,
+      linesReturned: lines,
+      totalBytes: 256,
+      hasMore: !options.tail,
+      truncated: false,
+      content: 'line-a\nline-b',
+      durationMs: 8
     })
   }
 }

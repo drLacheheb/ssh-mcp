@@ -1,102 +1,47 @@
 import { McpDomainError } from '@ssh-mcp/mcp-kit/errors'
 import {
   checkHostsKeychainStatus,
-  type ISshFileTransfer,
   normalizeRemotePath,
   resolveAllowedHost,
-  type SshExecResult,
   type SshHostProfile,
-  type SshHostStatus,
-  type SshShellKind,
-  type SshTargetOs,
   validateLocalPath
 } from '@ssh-mcp/ssh-core'
 
+import type {
+  DownloadFileInput,
+  FileTransferOutput,
+  ListHostsOutput,
+  ReadFileInput,
+  ReadFileOutput,
+  RunReadOnlyInput,
+  RunSshOutput,
+  RunWriteInput,
+  SshUseCases,
+  SshUseCasesDeps,
+  UploadFileInput
+} from './types'
+
+export type {
+  DownloadFileInput,
+  FileTransferOutput,
+  IShellStrategy,
+  ListHostsOutput,
+  ReadFileInput,
+  ReadFileOutput,
+  RunReadOnlyInput,
+  RunSshOutput,
+  RunWriteInput,
+  ShellRunRequest,
+  SshUseCases,
+  SshUseCasesDeps,
+  UploadFileInput
+} from './types'
+
 const EXEC_TIMEOUT_BOUNDS = { defaultSec: 30, minSec: 5, maxSec: 90 } as const
 const TRANSFER_TIMEOUT_BOUNDS = { defaultSec: 60, minSec: 5, maxSec: 300 } as const
-
-export interface ShellRunRequest {
-  readonly profile: SshHostProfile
-  readonly script: string
-  readonly mode: 'read' | 'write'
-  readonly sudo: boolean
-  readonly timeoutMs: number
-}
-
-export interface IShellStrategy {
-  readonly shell: SshShellKind
-  readonly label: string
-  readonly supportsSudo: boolean
-  validate(script: string, mode: 'read' | 'write'): Promise<string>
-  execute(request: ShellRunRequest): Promise<SshExecResult>
-}
-
-export interface ListHostsOutput {
-  readonly hosts: readonly SshHostStatus[]
-}
-
-export interface RunReadOnlyInput {
-  readonly host: string
-  readonly script: string
-  readonly sudo?: boolean | undefined
-  readonly timeoutSeconds?: number | undefined
-}
-
-export interface RunWriteInput extends RunReadOnlyInput {
-  readonly confirm: boolean
-}
-
-export interface RunSshOutput {
-  readonly host: string
-  readonly os: SshTargetOs
-  readonly shell: SshShellKind
-  readonly mode: 'read' | 'write'
-  readonly sudo: boolean
-  readonly exitCode: number
-  readonly stdout: string
-  readonly stderr: string
-  readonly durationMs: number
-  readonly truncated: boolean
-}
-
-export interface DownloadFileInput {
-  readonly host: string
-  readonly remotePath: string
-  readonly localPath: string
-  readonly overwrite?: boolean | undefined
-  readonly timeoutSeconds?: number | undefined
-}
-
-export interface UploadFileInput extends DownloadFileInput {
-  readonly confirm: boolean
-}
-
-export interface FileTransferOutput {
-  readonly host: string
-  readonly os: SshTargetOs
-  readonly direction: 'download' | 'upload'
-  readonly remotePath: string
-  readonly localPath: string
-  readonly bytes: number
-  readonly sha256: string
-  readonly overwritten: boolean
-  readonly durationMs: number
-}
-
-export interface SshUseCases {
-  listHosts(): Promise<ListHostsOutput>
-  runReadOnly(input: RunReadOnlyInput): Promise<RunSshOutput>
-  runWrite(input: RunWriteInput): Promise<RunSshOutput>
-  downloadFile(input: DownloadFileInput): Promise<FileTransferOutput>
-  uploadFile(input: UploadFileInput): Promise<FileTransferOutput>
-}
-
-export interface SshUseCasesDeps {
-  readonly getHosts: () => Promise<readonly SshHostProfile[]>
-  readonly hasKeychainPassword: (profile: SshHostProfile) => Promise<boolean>
-  readonly strategies: Readonly<Record<SshTargetOs, IShellStrategy>>
-  readonly fileTransfer: ISshFileTransfer
-}
+const DEFAULT_READ_LINES = 100
+const MIN_READ_LINES = 1
+const MAX_READ_LINES = 500
 
 function resolveTimeoutMs(
   timeoutSeconds: number | undefined,
@@ -110,6 +55,48 @@ function resolveTimeoutMs(
     )
   }
   return seconds * 1000
+}
+
+function assertIntInRange(
+  value: number,
+  bounds: { readonly min: number; readonly max: number; readonly name: string }
+): void {
+  if (!Number.isInteger(value) || value < bounds.min || value > bounds.max) {
+    throw new McpDomainError(
+      'VALIDATION',
+      `${bounds.name} must be an integer between ${String(bounds.min)} and ${String(bounds.max)}.`
+    )
+  }
+}
+
+function validateReadLineBounds(input: ReadFileInput): {
+  readonly fromLine: number
+  readonly lines: number
+  readonly tail: boolean
+} {
+  const tail = input.tail ?? false
+  if (tail && input.fromLine !== undefined) {
+    throw new McpDomainError(
+      'VALIDATION',
+      'Cannot combine tail=true with fromLine.',
+      'Pass tail=true alone to read the end of the file, or omit tail to read from fromLine.'
+    )
+  }
+  const fromLine = input.fromLine ?? 1
+  assertIntInRange(fromLine, { min: 1, max: Number.MAX_SAFE_INTEGER, name: 'fromLine' })
+  const lines = input.lines ?? DEFAULT_READ_LINES
+  assertIntInRange(lines, { min: MIN_READ_LINES, max: MAX_READ_LINES, name: 'lines' })
+  return { fromLine, lines, tail }
+}
+
+function assertConfirmed(confirm: boolean, action: string, toolName: string): void {
+  if (!confirm) {
+    throw new McpDomainError(
+      'VALIDATION',
+      `${action} requires confirm=true.`,
+      `Review the operation with the user and retry ${toolName} with confirm=true.`
+    )
+  }
 }
 
 async function validateWithHostContext(
@@ -208,6 +195,36 @@ async function runFileTransfer(
   }
 }
 
+async function runReadFile(deps: SshUseCasesDeps, input: ReadFileInput): Promise<ReadFileOutput> {
+  const { fromLine, lines, tail } = validateReadLineBounds(input)
+  const hosts = await deps.getHosts()
+  const profile = resolveAllowedHost(hosts, input.host)
+  const timeoutMs = resolveTimeoutMs(input.timeoutSeconds, EXEC_TIMEOUT_BOUNDS)
+  const remotePath = normalizeRemotePath(input.path, profile.os)
+  const result = await deps.fileTransfer.readFile(profile, {
+    remotePath,
+    fromLine,
+    lines,
+    tail,
+    timeoutMs
+  })
+
+  return {
+    host: profile.alias,
+    os: profile.os,
+    path: result.remotePath,
+    mode: result.mode,
+    ...(result.fromLine !== undefined ? { fromLine: result.fromLine } : {}),
+    ...(result.toLine !== undefined ? { toLine: result.toLine } : {}),
+    linesReturned: result.linesReturned,
+    totalBytes: result.totalBytes,
+    hasMore: result.hasMore,
+    truncated: result.truncated,
+    content: result.content,
+    durationMs: result.durationMs
+  }
+}
+
 export function createSshUseCases(deps: SshUseCasesDeps): SshUseCases {
   return {
     async listHosts(): Promise<ListHostsOutput> {
@@ -225,13 +242,7 @@ export function createSshUseCases(deps: SshUseCasesDeps): SshUseCases {
     },
 
     runWrite(input: RunWriteInput): Promise<RunSshOutput> {
-      if (!input.confirm) {
-        throw new McpDomainError(
-          'VALIDATION',
-          'Write execution requires confirm=true.',
-          'Review the script with the user and retry ssh_run_write with confirm=true.'
-        )
-      }
+      assertConfirmed(input.confirm, 'Write execution', 'ssh_run_write')
       return runValidatedScript(deps, input, 'write')
     },
 
@@ -240,14 +251,12 @@ export function createSshUseCases(deps: SshUseCasesDeps): SshUseCases {
     },
 
     uploadFile(input: UploadFileInput): Promise<FileTransferOutput> {
-      if (!input.confirm) {
-        throw new McpDomainError(
-          'VALIDATION',
-          'File upload requires confirm=true.',
-          'Review the local and remote paths with the user and retry ssh_upload_file with confirm=true.'
-        )
-      }
+      assertConfirmed(input.confirm, 'File upload', 'ssh_upload_file')
       return runFileTransfer(deps, input, 'upload')
+    },
+
+    readFile(input: ReadFileInput): Promise<ReadFileOutput> {
+      return runReadFile(deps, input)
     }
   }
 }

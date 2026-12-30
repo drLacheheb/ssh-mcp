@@ -1,8 +1,18 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { DESTRUCTIVE_ANNOTATIONS, executeTool, READ_ONLY_ANNOTATIONS } from '@ssh-mcp/mcp-kit'
-import { z } from 'zod'
 
 import type { SshUseCases } from '../application/use-cases'
+import {
+  BaseRunInputSchema,
+  DownloadFileInputSchema,
+  FileTransferOutputSchema,
+  ListHostsOutputSchema,
+  ReadFileInputSchema,
+  ReadFileOutputSchema,
+  RunSshOutputSchema,
+  RunWriteInputSchema,
+  UploadFileInputSchema
+} from './schemas'
 
 export interface SshMcpDependencies {
   readonly serverVersion?: string | undefined
@@ -12,10 +22,11 @@ export interface SshMcpDependencies {
 const SERVER_INSTRUCTIONS = [
   'Unified SSH MCP server for Windows (PowerShell) and Linux (Bash) using OS keychain credentials (no .env or config passwords).',
   '1. Call ssh_list_hosts first to inspect configured host aliases, target OS, shell (powershell or bash), and keychain readiness.',
-  '2. Prefer ssh_run_readonly for diagnostics. On Linux, pass sudo=true instead of writing sudo inside the script.',
-  '3. Use ssh_run_write only for explicit state-changing tasks after confirming intent with the user (requires confirm=true).',
-  '4. Use ssh_download_file to fetch remote files over SFTP and ssh_upload_file (requires confirm=true) to upload local files; both require full paths and refuse to overwrite unless overwrite=true.',
-  '5. Sessions are stateless (cd does not persist between calls) and non-interactive (avoid -f/--follow, prompts, or unbounded logs; use head/tail/Select-Object -First).'
+  '2. Prefer ssh_read_file for bounded log or config reading on both Windows and Linux (use tail=true for recent log lines, or fromLine+lines to paginate).',
+  '3. Prefer ssh_run_readonly for shell diagnostics. On Linux, pass sudo=true instead of writing sudo inside the script.',
+  '4. Use ssh_run_write only for explicit state-changing tasks after confirming intent with the user (requires confirm=true).',
+  '5. Use ssh_download_file to fetch remote files over SFTP and ssh_upload_file (requires confirm=true) to upload local files; both require full paths and refuse to overwrite unless overwrite=true.',
+  '6. Sessions are stateless (cd does not persist between calls) and non-interactive (avoid -f/--follow, prompts, or unbounded logs; use head/tail/Select-Object -First).'
 ].join('\n')
 
 const FILE_DOWNLOAD_ANNOTATIONS = {
@@ -23,140 +34,6 @@ const FILE_DOWNLOAD_ANNOTATIONS = {
   destructiveHint: false,
   idempotentHint: false
 } as const
-
-const ListHostsOutputSchema = {
-  hosts: z.array(
-    z.object({
-      alias: z.string(),
-      os: z.enum(['windows', 'linux']),
-      shell: z.enum(['powershell', 'bash']),
-      host: z.string(),
-      port: z.number(),
-      username: z.string(),
-      keychainReady: z.boolean(),
-      storeHint: z.string().optional(),
-      description: z.string().optional()
-    })
-  )
-}
-
-const BaseRunInputSchema = {
-  host: z
-    .string()
-    .min(1)
-    .describe('Allowlisted host alias (call ssh_list_hosts to see configured hosts and shells).'),
-  script: z
-    .string()
-    .min(1)
-    .max(8_000)
-    .describe(
-      'Command or script matching the host shell (PowerShell on Windows, Bash on Linux). Stateless per call; use full paths or chain commands.'
-    ),
-  sudo: z
-    .boolean()
-    .optional()
-    .describe(
-      'Linux only (do not write sudo inside script). Runs via sudo -S using the stored OS keychain password over stdin.'
-    ),
-  timeoutSeconds: z
-    .number()
-    .int()
-    .min(5)
-    .max(90)
-    .optional()
-    .describe('Execution timeout in seconds (default 30, range 5 to 90).')
-}
-
-const RunWriteInputSchema = {
-  ...BaseRunInputSchema,
-  confirm: z
-    .boolean()
-    .describe('Must be true to execute a state-changing script on the target host.')
-}
-
-const RunSshOutputSchema = {
-  host: z.string(),
-  os: z.enum(['windows', 'linux']),
-  shell: z.enum(['powershell', 'bash']),
-  mode: z.enum(['read', 'write']),
-  sudo: z.boolean(),
-  exitCode: z.number(),
-  stdout: z.string(),
-  stderr: z.string(),
-  durationMs: z.number(),
-  truncated: z.boolean()
-}
-
-const DownloadFileInputSchema = {
-  host: z
-    .string()
-    .min(1)
-    .describe('Allowlisted host alias (call ssh_list_hosts to see configured hosts).'),
-  remotePath: z
-    .string()
-    .min(1)
-    .describe(
-      'Full file path on the remote host (e.g. /var/log/app.log on Linux, C:/Logs/app.log on Windows).'
-    ),
-  localPath: z
-    .string()
-    .min(1)
-    .describe(
-      'Full destination file path on this local machine (e.g. /tmp/app.log). Parent directories are created automatically.'
-    ),
-  overwrite: z
-    .boolean()
-    .optional()
-    .describe('Set true to replace an existing local file (default false).'),
-  timeoutSeconds: z
-    .number()
-    .int()
-    .min(5)
-    .max(300)
-    .optional()
-    .describe('Transfer timeout in seconds (default 60, range 5 to 300).')
-}
-
-const UploadFileInputSchema = {
-  host: z
-    .string()
-    .min(1)
-    .describe('Allowlisted host alias (call ssh_list_hosts to see configured hosts).'),
-  localPath: z
-    .string()
-    .min(1)
-    .describe('Full path to an existing regular file on this local machine.'),
-  remotePath: z
-    .string()
-    .min(1)
-    .describe(
-      'Full destination file path on the remote host (e.g. /tmp/app.conf on Linux, C:/Temp/app.conf on Windows). Remote parent directory must exist.'
-    ),
-  overwrite: z
-    .boolean()
-    .optional()
-    .describe('Set true to replace an existing remote file (default false).'),
-  confirm: z.boolean().describe('Must be true to upload a file to the target host.'),
-  timeoutSeconds: z
-    .number()
-    .int()
-    .min(5)
-    .max(300)
-    .optional()
-    .describe('Transfer timeout in seconds (default 60, range 5 to 300).')
-}
-
-const FileTransferOutputSchema = {
-  host: z.string(),
-  os: z.enum(['windows', 'linux']),
-  direction: z.enum(['download', 'upload']),
-  remotePath: z.string(),
-  localPath: z.string(),
-  bytes: z.number(),
-  sha256: z.string(),
-  overwritten: z.boolean(),
-  durationMs: z.number()
-}
 
 function registerRunTools(server: McpServer, useCases: SshUseCases): void {
   server.registerTool(
@@ -231,6 +108,19 @@ export function createSshMcpServer(deps: SshMcpDependencies): McpServer {
       annotations: READ_ONLY_ANNOTATIONS
     },
     executeTool(() => deps.useCases.listHosts())
+  )
+
+  server.registerTool(
+    'ssh_read_file',
+    {
+      title: 'Read Remote File Lines (Cross-OS)',
+      description:
+        'Read a bounded line range or tail of a remote text file over SFTP on Windows or Linux without writing shell commands. Rejects binary files and caps output size.',
+      inputSchema: ReadFileInputSchema,
+      outputSchema: ReadFileOutputSchema,
+      annotations: READ_ONLY_ANNOTATIONS
+    },
+    executeTool((args) => deps.useCases.readFile(args))
   )
 
   registerRunTools(server, deps.useCases)

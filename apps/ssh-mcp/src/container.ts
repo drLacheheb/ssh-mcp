@@ -103,7 +103,8 @@ export function buildSshMcpServer(
       secrets,
       cliName: 'ssh-mcp',
       connectTimeoutMs: config.connectTimeoutMs,
-      defaultMaxTransferBytes: config.maxTransferBytes
+      defaultMaxTransferBytes: config.maxTransferBytes,
+      defaultMaxOutputBytes: config.maxOutputBytes
     })
   const hasKeychainPassword =
     overrides.hasKeychainPassword ??
