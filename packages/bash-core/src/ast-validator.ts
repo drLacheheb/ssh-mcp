@@ -42,15 +42,23 @@ function assertScriptBasics(script: string): string {
   return trimmed
 }
 
-function stripQuotes(text: string): string {
-  const trimmed = text.trim()
-  if (
-    (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
-    (trimmed.startsWith('"') && trimmed.endsWith('"'))
-  ) {
-    return trimmed.slice(1, -1)
+function unquoteBashNode(node: Node): string {
+  if (node.type === 'raw_string') {
+    return node.text.slice(1, -1)
   }
-  return trimmed
+  if (node.type === 'string') {
+    return node.text.slice(1, -1).replace(/\\(["\\$`])/g, '$1')
+  }
+  if (node.type === 'ansi_c_string') {
+    return node.text.slice(2, -1)
+  }
+  if (node.type === 'concatenation' || node.type === 'command_name') {
+    return node.children.map(unquoteBashNode).join('')
+  }
+  if (node.type === 'word') {
+    return node.text.replace(/\\(.)/g, '$1')
+  }
+  return node.text
 }
 
 function hasDynamicNode(node: Node): boolean {
@@ -69,7 +77,7 @@ const DEV_NULL_OPS: ReadonlySet<string> = new Set(['>', '>>', '&>', '&>>'])
 
 function validateFileRedirect(node: Node): void {
   const destNode = node.childForFieldName('destination')
-  const dest = destNode ? stripQuotes(destNode.text) : ''
+  const dest = destNode ? unquoteBashNode(destNode).trim() : ''
   const operator = node.children.find((child) => !child.isNamed)?.text ?? ''
   if (operator === '<') {
     return
@@ -109,7 +117,7 @@ function extractCommandArgs(commandNode: Node): readonly string[] {
     ) {
       continue
     }
-    args.push(stripQuotes(child.text))
+    args.push(unquoteBashNode(child))
   }
   return args
 }
@@ -119,10 +127,10 @@ function validateCommand(node: Node): void {
   if (nameNode?.type !== 'command_name' || hasDynamicNode(nameNode)) {
     forbid('Dynamic or expansion-based command names are blocked in read-only mode.')
   }
-  const rawName = stripQuotes(nameNode.text)
-  if (rawName.includes('\\')) {
+  if (nameNode.text.includes('\\')) {
     forbid(`Backslash-escaped command name is blocked: ${nameNode.text}`)
   }
+  const rawName = unquoteBashNode(nameNode).trim()
   const baseName = rawName.replace(/^.*\//, '').toLowerCase()
   if (baseName === 'sudo') {
     forbid(
@@ -144,7 +152,7 @@ function validateCommand(node: Node): void {
 function rejectInlineSudo(node: Node): void {
   if (node.type === 'command') {
     const nameNode = node.childForFieldName('name')
-    const rawName = nameNode?.type === 'command_name' ? stripQuotes(nameNode.text) : ''
+    const rawName = nameNode?.type === 'command_name' ? unquoteBashNode(nameNode).trim() : ''
     const baseName = rawName.replace(/^.*\//, '').toLowerCase()
     if (baseName === 'sudo') {
       forbid(
