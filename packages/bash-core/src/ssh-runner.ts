@@ -19,8 +19,8 @@ export interface SshBashRunnerOptions {
   readonly cliName?: string | undefined
 }
 
-function wrapBashSession(script: string): string {
-  return `set -eo pipefail\n${script}\n`
+function wrapBashSession(script: string, strict: boolean): string {
+  return strict ? `set -eo pipefail\n${script}\n` : `${script}\n`
 }
 
 function buildSudoCommand(payload: string): string {
@@ -46,7 +46,7 @@ export class SshBashRunner implements IBashGateway {
     validatedScript: string,
     options: BashExecOptions
   ): Promise<SshExecResult> {
-    const payload = wrapBashSession(validatedScript)
+    const payload = wrapBashSession(validatedScript, options.strict ?? false)
     if (!options.sudo) {
       return this.#transport.exec(profile, {
         command: BASH_STDIN_COMMAND,

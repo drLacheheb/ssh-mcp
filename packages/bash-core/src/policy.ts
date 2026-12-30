@@ -15,7 +15,6 @@ export const ALLOWED_READ_ONLY_COMMANDS: ReadonlySet<string> = new Set([
   'tac',
   'nl',
   'head',
-  'tail',
   'wc',
   'grep',
   'egrep',
@@ -107,7 +106,10 @@ export const ALLOWED_READ_ONLY_COMMANDS: ReadonlySet<string> = new Set([
   'dmesg',
   'which',
   'type',
-  'locale'
+  'locale',
+  'lsb_release',
+  'getent',
+  'lsattr'
 ])
 
 export const ALLOWED_SYSTEMCTL_SUBCOMMANDS: ReadonlySet<string> = new Set([
@@ -184,6 +186,8 @@ export const BLOCKED_FIND_FLAGS: ReadonlySet<string> = new Set([
 ])
 
 export const BLOCKED_JOURNALCTL_FLAGS: ReadonlySet<string> = new Set([
+  '-f',
+  '--follow',
   '--vacuum-size',
   '--vacuum-time',
   '--vacuum-files',

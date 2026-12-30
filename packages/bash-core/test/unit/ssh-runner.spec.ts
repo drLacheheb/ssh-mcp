@@ -50,11 +50,17 @@ describe('SshBashRunner', () => {
 
     await runner.executeScript(PROFILE, 'uptime', { timeoutMs: 10_000 })
     expect(calls[0]?.command).toBe('bash --noprofile --norc -s')
-    expect(calls[0]?.stdin).toBe('set -eo pipefail\nuptime\n')
+    expect(calls[0]?.stdin).toBe('uptime\n')
+
+    await runner.executeScript(PROFILE, 'systemctl restart nginx', {
+      timeoutMs: 10_000,
+      strict: true
+    })
+    expect(calls[1]?.stdin).toBe('set -eo pipefail\nsystemctl restart nginx\n')
 
     await runner.executeScript(PROFILE, 'docker ps', { timeoutMs: 10_000, sudo: true })
-    expect(calls[1]?.command).toContain("sudo -S -p ''")
-    expect(calls[1]?.command).not.toContain('top-secret-pass')
-    expect(calls[1]?.stdin).toBe('top-secret-pass\n')
+    expect(calls[2]?.command).toContain("sudo -S -p ''")
+    expect(calls[2]?.command).not.toContain('top-secret-pass')
+    expect(calls[2]?.stdin).toBe('top-secret-pass\n')
   })
 })

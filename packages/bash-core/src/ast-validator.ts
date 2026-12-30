@@ -9,6 +9,17 @@ export const MAX_SCRIPT_CHARS = 8_000
 
 const RECOVERY_HINT =
   'Use read-only Linux inspection commands or use ssh_run_write with confirm=true for state-changing commands.'
+const STREAMING_COMMANDS: ReadonlySet<string> = new Set([
+  'tail',
+  'journalctl',
+  'docker',
+  'docker-compose',
+  'ping',
+  'ping6',
+  'top'
+])
+const STREAMING_HINT =
+  'Non-interactive SSH blocks streaming or mutating flags (-f/--follow, ping without -c, top without -bn, docker stats without --no-stream). Use bounded flags (-n, --tail, --no-stream, -c) or ssh_run_write with confirm=true.'
 
 function forbid(reason: string, hint = RECOVERY_HINT): never {
   throw new McpDomainError('FORBIDDEN', reason, hint)
@@ -126,7 +137,25 @@ function validateCommand(node: Node): void {
   if (isAllowedRestrictedCommand(baseName, args)) {
     return
   }
-  forbid(`Command or write operation not allowed in read-only mode: ${rawName}`)
+  const hint = STREAMING_COMMANDS.has(baseName) ? STREAMING_HINT : RECOVERY_HINT
+  forbid(`Command or flags not allowed in read-only mode: ${rawName}`, hint)
+}
+
+function rejectInlineSudo(node: Node): void {
+  if (node.type === 'command') {
+    const nameNode = node.childForFieldName('name')
+    const rawName = nameNode?.type === 'command_name' ? stripQuotes(nameNode.text) : ''
+    const baseName = rawName.replace(/^.*\//, '').toLowerCase()
+    if (baseName === 'sudo') {
+      forbid(
+        'Inline sudo inside the script is not supported over non-interactive SSH.',
+        'Remove sudo from the script and pass sudo=true to ssh_run_write instead.'
+      )
+    }
+  }
+  for (const child of node.namedChildren) {
+    rejectInlineSudo(child)
+  }
 }
 
 function walkReadOnly(node: Node): void {
@@ -175,6 +204,7 @@ export async function validateBashSyntax(script: string): Promise<string> {
         'Fix the Bash syntax and retry.'
       )
     }
+    rejectInlineSudo(tree.rootNode)
     return cleaned
   } finally {
     tree.delete()

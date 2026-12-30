@@ -21,36 +21,84 @@ const APT_CACHE_READ_SUBCOMMANDS = new Set([
   'rdepends',
   'madison'
 ])
+const DOCKER_VALUE_FLAGS = new Set(['-H', '--host', '--context', '-c', '--config', '-l'])
+const COMPOSE_VALUE_FLAGS = new Set([
+  '-f',
+  '--file',
+  '-p',
+  '--project-name',
+  '--project-directory',
+  '--profile',
+  '--env-file'
+])
+const GIT_VALUE_FLAGS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace'])
+const SYSTEMCTL_VALUE_FLAGS = new Set(['-H', '--host', '-M', '--machine', '--root'])
 
 function flagName(arg: string): string {
   const eq = arg.indexOf('=')
   return eq >= 0 ? arg.slice(0, eq) : arg
 }
 
-function firstPositional(args: readonly string[], start = 0): { value: string; index: number } {
+function hasFollowFlag(args: readonly string[]): boolean {
+  return args.some(
+    (arg) => arg === '--follow' || arg.startsWith('--follow=') || /^-[a-zA-Z]*[fF]/.test(arg)
+  )
+}
+
+function firstPositional(
+  args: readonly string[],
+  start = 0,
+  valueFlags?: ReadonlySet<string>
+): { value: string; index: number } {
   for (let i = start; i < args.length; i += 1) {
     const token = args[i] ?? ''
     if (!token.startsWith('-')) {
       return { value: token.toLowerCase(), index: i }
     }
+    if (!token.includes('=') && valueFlags?.has(token)) {
+      i += 1
+    }
   }
   return { value: '', index: -1 }
 }
 
+function isNonStreamingDockerSub(sub: string, rest: readonly string[]): boolean {
+  if (sub === 'logs') {
+    return !hasFollowFlag(rest)
+  }
+  if (sub === 'stats') {
+    return rest.includes('--no-stream')
+  }
+  return true
+}
+
 function checkDocker(args: readonly string[]): boolean {
-  const first = firstPositional(args)
+  const first = firstPositional(args, 0, DOCKER_VALUE_FLAGS)
   if (!first.value) {
     return false
   }
   if (ALLOWED_DOCKER_SUBCOMMANDS.has(first.value)) {
-    return true
+    return isNonStreamingDockerSub(first.value, args.slice(first.index + 1))
   }
   const group = ALLOWED_DOCKER_GROUP_SUBCOMMANDS.get(first.value)
   if (!group) {
     return false
   }
-  const second = firstPositional(args, first.index + 1)
-  return second.value.length > 0 && group.has(second.value)
+  const groupFlags = first.value === 'compose' ? COMPOSE_VALUE_FLAGS : undefined
+  const second = firstPositional(args, first.index + 1, groupFlags)
+  if (second.value.length === 0 || !group.has(second.value)) {
+    return false
+  }
+  return isNonStreamingDockerSub(second.value, args.slice(second.index + 1))
+}
+
+function checkDockerCompose(args: readonly string[]): boolean {
+  const sub = firstPositional(args, 0, COMPOSE_VALUE_FLAGS)
+  const allowed = ALLOWED_DOCKER_GROUP_SUBCOMMANDS.get('compose')
+  if (!allowed?.has(sub.value)) {
+    return false
+  }
+  return isNonStreamingDockerSub(sub.value, args.slice(sub.index + 1))
 }
 
 function checkCurl(args: readonly string[]): boolean {
@@ -106,7 +154,7 @@ function checkAwk(args: readonly string[]): boolean {
 }
 
 function checkGit(args: readonly string[]): boolean {
-  const sub = firstPositional(args)
+  const sub = firstPositional(args, 0, GIT_VALUE_FLAGS)
   if (ALLOWED_GIT_SUBCOMMANDS.has(sub.value)) {
     return true
   }
@@ -139,13 +187,22 @@ function checkIptables(args: readonly string[]): boolean {
   return hasList && !hasMutate
 }
 
+function checkJournalctl(args: readonly string[]): boolean {
+  return !args.some((a) => BLOCKED_JOURNALCTL_FLAGS.has(flagName(a)) || /^-[a-zA-Z]*f/.test(a))
+}
+
+function checkCrontab(args: readonly string[]): boolean {
+  return args.includes('-l') && !args.some((a) => /^-[a-zA-Z]*[eri]/.test(a))
+}
+
 const RESTRICTED_COMMAND_CHECKERS: Readonly<Record<string, CommandChecker>> = {
+  tail: (args) => !hasFollowFlag(args),
   find: (args) => !args.some((a) => BLOCKED_FIND_FLAGS.has(flagName(a))),
-  journalctl: (args) => !args.some((a) => BLOCKED_JOURNALCTL_FLAGS.has(flagName(a))),
-  systemctl: (args) => ALLOWED_SYSTEMCTL_SUBCOMMANDS.has(firstPositional(args).value),
+  journalctl: checkJournalctl,
+  systemctl: (args) =>
+    ALLOWED_SYSTEMCTL_SUBCOMMANDS.has(firstPositional(args, 0, SYSTEMCTL_VALUE_FLAGS).value),
   docker: checkDocker,
-  'docker-compose': (args) =>
-    ALLOWED_DOCKER_GROUP_SUBCOMMANDS.get('compose')?.has(firstPositional(args).value) ?? false,
+  'docker-compose': checkDockerCompose,
   curl: checkCurl,
   sed: checkSed,
   awk: checkAwk,
@@ -159,6 +216,7 @@ const RESTRICTED_COMMAND_CHECKERS: Readonly<Record<string, CommandChecker>> = {
   nft: (args) => firstPositional(args).value === 'list',
   iptables: checkIptables,
   ip6tables: checkIptables,
+  crontab: checkCrontab,
   dpkg: (args) =>
     args.some((a) => /^-(l|s|L|S|W)$|^--(list|status|listfiles|search|show)$/.test(a)),
   'dpkg-query': (args) =>
