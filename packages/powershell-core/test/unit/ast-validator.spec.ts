@@ -1,0 +1,60 @@
+import { McpDomainError } from '@ssh-mcp/mcp-kit/errors'
+import { describe, expect, it } from 'vitest'
+
+import { MAX_SCRIPT_CHARS, validatePowerShellReadOnly, validatePowerShellSyntax } from '../../src'
+
+describe('powershell-core tree-sitter-pwsh AST validator', () => {
+  it.each([
+    "Get-Service W3SVC, Spooler | Where-Object { $_.Status -eq 'Running' } | ConvertTo-Json -Compress",
+    '$os = Get-CimInstance Win32_OperatingSystem; [Math]::Round($os.FreePhysicalMemory / 1MB, 2)',
+    'Import-Module WebAdministration; Get-Website | Select-Object Name, State',
+    'Get-Content C:\\Logs\\app.log -Tail 20 | Select-String ERROR',
+    "Test-Path 'C:\\App\\config.json'",
+    'netstat -ano | Select-String LISTENING',
+    'sc.exe qc W3SVC',
+    'appcmd.exe list site',
+    'net localgroup Administrators',
+    'Get-Process | Sort-Object CPU -Descending | Select-Object -First 10 ProcessName, Id'
+  ])('allows read-only PowerShell script: %s', async (script) => {
+    await expect(validatePowerShellReadOnly(script)).resolves.toBe(script)
+  })
+
+  it.each([
+    ['write cmdlet', 'Stop-Service Spooler'],
+    ['write verb Set-*', 'Set-ItemProperty HKLM:\\Software\\Demo -Name X -Value 1'],
+    ['Invoke-Expression', 'Invoke-Expression "Get-Date"'],
+    ['short write alias kill', 'kill -Name notepad'],
+    ['short write alias del', 'del C:\\temp\\a.txt'],
+    ['short write alias iex', 'iex "Get-Date"'],
+    ['file redirection', 'Get-Process > C:\\temp\\procs.txt'],
+    ['Out-File write', 'Get-Process | Out-File C:\\temp\\procs.txt'],
+    ['object mutating method', '(Get-Service Spooler).Stop()'],
+    ['ForEach inner mutating method', '$svcs = Get-Service; $svcs.ForEach({ $_.Stop() })'],
+    ['static IO.File call', "[IO.File]::Delete('C:\\temp\\a.txt')"],
+    ['property mutation assignment', '$rule.Enabled = $false'],
+    ['env drive assignment', "$env:PATH = 'C:\\custom'"],
+    ['call operator &', '& $cmd'],
+    ['dot-source operator', '. C:\\script.ps1'],
+    ['backtick obfuscated cmdlet', 'Ge`t-Service Spooler'],
+    ['using assembly directive', 'using assembly System.Web'],
+    ['raw mutating exe taskkill', 'taskkill /IM notepad.exe /F'],
+    ['sc.exe stop', 'sc.exe stop Spooler'],
+    ['net.exe password change', 'net user ops NewPass123'],
+    ['net.exe /add flag', 'net user guest2 /add']
+  ])('blocks unsafe script in read-only mode (%s): %s', async (_label, script) => {
+    await expect(validatePowerShellReadOnly(script)).rejects.toThrow(McpDomainError)
+  })
+
+  it('allows valid write scripts under syntax-only validation and rejects syntax errors', async () => {
+    await expect(validatePowerShellSyntax('Restart-Service Spooler')).resolves.toBe(
+      'Restart-Service Spooler'
+    )
+    await expect(validatePowerShellSyntax('Get-Service | |')).rejects.toThrow(McpDomainError)
+    await expect(validatePowerShellReadOnly('Get-Service | |')).rejects.toThrow(McpDomainError)
+    await expect(validatePowerShellReadOnly('   ')).rejects.toThrow(McpDomainError)
+    await expect(validatePowerShellReadOnly('Get-Date\0')).rejects.toThrow(McpDomainError)
+    await expect(validatePowerShellReadOnly('a'.repeat(MAX_SCRIPT_CHARS + 1))).rejects.toThrow(
+      McpDomainError
+    )
+  })
+})
