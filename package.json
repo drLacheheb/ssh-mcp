@@ -1,0 +1,35 @@
+{
+  "name": "ssh-mcp-monorepo",
+  "private": true,
+  "type": "module",
+  "description": "AST-guarded SSH MCP server monorepo for Windows (PowerShell) and Linux (Bash) backed by cross-platform OS keychain credentials",
+  "scripts": {
+    "build": "pnpm -r --if-present build",
+    "build:ssh": "pnpm --filter ssh-mcp build",
+    "release:pack": "pnpm build && node scripts/release/publish-mcp.ts --pack-only --out release",
+    "test": "pnpm -r --if-present test && pnpm test:automation",
+    "test:automation": "node --test scripts/release/*.test.ts",
+    "test:coverage": "pnpm -r --if-present test:coverage",
+    "lint": "eslint . --max-warnings=0",
+    "lint:fix": "eslint . --fix --max-warnings=0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "pnpm -r typecheck && pnpm exec tsc --noEmit && pnpm exec eslint . --max-warnings=0",
+    "check": "pnpm format:check && pnpm typecheck && pnpm test && pnpm build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.4.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "@vitest/eslint-plugin": "^1.6.28",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.2.0",
+    "eslint-plugin-simple-import-sort": "^12.1.1",
+    "jiti": "^2.7.0",
+    "prettier": "^3.8.1",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.58.0",
+    "vitest": "^5.1.2"
+  },
+  "packageManager": "pnpm@12.28.0"
+}
