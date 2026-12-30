@@ -1,46 +1,35 @@
-# `ssh-mcp`
+<div align="center">
 
-Unified AST-guarded SSH MCP server for Windows (PowerShell) and Linux (Bash) backed by `@ssh-mcp/powershell-core`, `@ssh-mcp/bash-core`, `@ssh-mcp/ssh-core` (`ssh2`), and `@ssh-mcp/keychain` (`@napi-rs/keyring`, wrapping Rust `keyring-rs`).
+# @drlacheheb/ssh-mcp
 
-- **Zero config files or secrets in `mcp_config.json`:** SSH host profiles (alias, OS, host, port, username) and passwords are stored in your OS secure keychain (Windows Credential Manager, macOS Keychain, or Linux Secret Service such as KDE Wallet or GNOME Keyring).
-- **Automatic OS routing & hot-reload:** `ssh_list_hosts`, `ssh_run_readonly`, and `ssh_run_write` reload hosts live from the OS keychain on every call and automatically validate and run PowerShell (`tree-sitter-pwsh`) for Windows hosts and Bash (`tree-sitter-bash`) for Linux hosts.
-- **Read-only, confirmed write, and optional Linux `sudo`:** `ssh_run_readonly` validates scripts locally before SSH connects; `ssh_run_write` checks syntax locally, carries `destructiveHint: true`, and requires `confirm: true`. On Linux hosts, pass `sudo: true` to pipe the stored keychain password strictly over stdin to `sudo -S`.
+**Safe SSH MCP server for Windows and Linux, with passwords stored in your OS keychain.**
 
-## 1. Install (npm or GitHub Releases)
+[![npm](https://img.shields.io/npm/v/%40drlacheheb%2Fssh-mcp?logo=npm&logoColor=white&color=CB3837)](https://www.npmjs.com/package/@drlacheheb/ssh-mcp)
+[![CI](https://github.com/drLacheheb/ssh-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/drLacheheb/ssh-mcp/actions/workflows/ci.yml)
+[![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+[![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20Windows%20%7C%20macOS-334155)](#platform-support)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/drLacheheb/ssh-mcp/blob/main/LICENSE)
 
-Requires **Node.js `>= 22`** on Linux, macOS, or Windows.
+</div>
 
-From npm:
+---
+
+**ssh-mcp** (`@drlacheheb/ssh-mcp`) lets AI assistants run commands on your **Windows** and **Linux** servers over SSH without putting passwords in config files. Before any read-only command runs, it parses the script locally (using Tree-sitter) to make sure it only reads data and cannot modify your server. Commands that change state live in a separate tool that requires confirmation.
+
+## Quick Start
+
+Requires **Node.js >= 22** on Linux, macOS, or Windows.
 
 ```bash
+# 1. Install
 npm install -g @drlacheheb/ssh-mcp
-```
 
-Or from GitHub Releases (always points to the latest release):
-
-```bash
-npm install -g https://github.com/drLacheheb/ssh-mcp/releases/latest/download/ssh-mcp.tgz
-```
-
-## 2. Add Hosts Once in Your OS Keychain
-
-Works identically on Linux, macOS, and Windows (prompts for alias, OS, host, port, username, optional description, and hidden password):
-
-```bash
+# 2. Add a Windows or Linux host (saved in your OS keychain)
 ssh-mcp --add-host
 ```
 
-Manage stored hosts and passwords anytime (changes apply immediately with no MCP restart):
-
-```bash
-ssh-mcp --list-hosts
-ssh-mcp --edit-host <alias>
-ssh-mcp --set-password <alias>
-ssh-mcp --remove-host <alias>
-ssh-mcp --help
-```
-
-## 3. MCP Client Configuration (Zero Env Vars or Secrets)
+Add it to your MCP client config (no passwords or env vars needed):
 
 ```json
 {
@@ -52,28 +41,125 @@ ssh-mcp --help
 }
 ```
 
-> Optional automation override: if `SSH_HOSTS_FILE` or `SSH_HOSTS_JSON` is set in `env`, it overrides the keychain host list while passwords are still read from the OS keychain.
-
-## Tools
-
-| Tool               | Mode      | Description                                                                                         |
-| :----------------- | :-------- | :-------------------------------------------------------------------------------------------------- |
-| `ssh_list_hosts`   | Read-only | Lists configured Windows and Linux SSH hosts, shell kind (`powershell`/`bash`), and keychain state. |
-| `ssh_run_readonly` | Read-only | Validates scripts locally as read-only (`tree-sitter-pwsh` or `tree-sitter-bash`) and executes.     |
-| `ssh_run_write`    | Write     | Validates syntax locally and executes state-changing scripts when `confirm=true`.                   |
-
-## Local Build & Release
+### Other Setup Options
 
 ```bash
-pnpm --filter @drlacheheb/ssh-mcp build
+# Claude Code
+claude mcp add ssh -- ssh-mcp
+
+# VS Code
+code --add-mcp '{"name":"ssh","command":"ssh-mcp"}'
+
+# Install directly from GitHub Releases (latest)
+npm install -g https://github.com/drLacheheb/ssh-mcp/releases/latest/download/ssh-mcp.tgz
 ```
 
-Publish a new release (attaches `ssh-mcp.tgz` to GitHub Releases and stages `@drlacheheb/ssh-mcp` to npm via OIDC Trusted Publishing for 2FA approval):
+Or run with `npx` without installing globally:
 
-```bash
-git tag v0.1.1
-git push origin main v0.1.1
-gh release create v0.1.1 --title v0.1.1 --latest --notes "Release summary"
+```json
+{
+  "mcpServers": {
+    "ssh": {
+      "command": "npx",
+      "args": ["-y", "@drlacheheb/ssh-mcp"]
+    }
+  }
+}
 ```
 
-After CI finishes, approve the staged npm version on npmjs.com (or run `npm stage list` and `npm stage approve <stage-id>`).
+## Features
+
+- **Real Read-Only Safety Checks**
+  - Parses every read-only script locally before connecting, so blocked commands never reach your server.
+  - **Windows (PowerShell):** Allows read-only cmdlets (`Get-*`, `Test-*`, `Select-*`, etc.) and blocks writes, file redirection, `.NET` calls, and dynamic command execution.
+  - **Linux (Bash):** Checks full pipelines, subshells, file redirects, and subcommands for common tools like `docker`, `systemctl`, `git`, `ip`, `find`, `sed`, and `awk`.
+- **Passwords Stay in Your OS Keychain**
+  - Saves host details and passwords in **Windows Credential Manager**, **macOS Keychain**, or **Linux Secret Service**. No plaintext passwords in `mcp_config.json` or `.env` files.
+  - Changes from `--add-host` or `--edit-host` apply on the very next command without restarting your MCP client.
+- **Windows and Linux in One Server**
+  - Routes commands automatically based on each host's OS: PowerShell on Windows (with proper UTF-8 encoding) and Bash on Linux.
+  - Supports `sudo` on Linux by passing your keychain password safely over stdin so it never shows up in logs or command history.
+- **Strict Host List and Output Protection**
+  - Only connects to hosts you explicitly added; the AI cannot connect to random IP addresses.
+  - Keeps read-only and write tools separate, trims oversized output, and strips passwords if they ever appear in command output.
+
+## Platform Support
+
+### Where You Run `ssh-mcp`
+
+| Client OS   | Keychain Used                                           |
+| :---------- | :------------------------------------------------------ |
+| **Linux**   | Secret Service (KDE Wallet, GNOME Keyring, `libsecret`) |
+| **Windows** | Windows Credential Manager                              |
+| **macOS**   | macOS Keychain                                          |
+
+### Servers You Can Connect To
+
+| Target Server | Shell      | Read-Only Parser   | Admin Access           |
+| :------------ | :--------- | :----------------- | :--------------------- |
+| **Windows**   | PowerShell | `tree-sitter-pwsh` | Run as configured user |
+| **Linux**     | Bash       | `tree-sitter-bash` | Optional `sudo: true`  |
+
+## MCP Tools
+
+| Tool               | Type      | Inputs                                                           | What It Does                                                          |
+| :----------------- | :-------- | :--------------------------------------------------------------- | :-------------------------------------------------------------------- |
+| `ssh_list_hosts`   | Read-only | _(none)_                                                         | Lists your saved hosts, their OS, and whether each password is ready. |
+| `ssh_run_readonly` | Read-only | `host`, `script`, `sudo?`, `timeoutSeconds?`                     | Checks that the script is read-only, then runs it over SSH.           |
+| `ssh_run_write`    | Write     | `host`, `script`, `confirm` (`true`), `sudo?`, `timeoutSeconds?` | Runs state-changing commands when `confirm: true` is passed.          |
+
+`sudo` is Linux-only. `timeoutSeconds` defaults to `30` (range `5` to `90`).
+
+### Example
+
+```text
+# Windows host
+ssh_run_readonly(host: "win-01", script: "Get-Service Spooler")
+  -> Allowed
+
+ssh_run_readonly(host: "win-01", script: "Stop-Service Spooler")
+  -> Blocked before connecting: Stop-Service is not read-only
+
+# Linux host
+ssh_run_readonly(host: "linux-01", script: "docker ps --format table")
+  -> Allowed
+
+ssh_run_readonly(host: "linux-01", script: "rm -rf /tmp/cache")
+  -> Blocked before connecting: rm is not allowed in read-only mode
+```
+
+## CLI Commands
+
+Run `ssh-mcp` with no flags to start the MCP server, or manage saved hosts from your terminal:
+
+```text
+--add-host                 Add or update a host and password in your OS keychain
+--edit-host <alias>        Edit a saved host (press Enter to keep current values)
+--list-hosts               List saved hosts and keychain status
+--set-password <alias>     Change the saved password for a host
+--remove-host <alias>      Remove a host and its password
+--delete-password <alias>  Remove only the password for a host
+-v, --version              Print version
+-h, --help                 Show help
+```
+
+### Optional Environment Variables
+
+Passwords always come from your OS keychain, but you can override the host list or limits with environment variables if needed:
+
+| Variable                 | Default   | Purpose                                            |
+| :----------------------- | :-------- | :------------------------------------------------- |
+| `SSH_HOSTS_FILE`         | unset     | Path to a JSON file with host entries              |
+| `SSH_HOSTS_JSON`         | unset     | Inline JSON array of host entries (overrides file) |
+| `SSH_KEYCHAIN_SERVICE`   | `ssh-mcp` | Custom keychain service name                       |
+| `SSH_CONNECT_TIMEOUT_MS` | `10000`   | SSH connection timeout in ms                       |
+| `SSH_MAX_OUTPUT_BYTES`   | `65536`   | Max output bytes returned before trimming          |
+
+## Current Limits
+
+- Uses OS keychain passwords (SSH private keys, `ssh-agent`, and jump hosts are not supported yet).
+- Runs one stateless command per call (no persistent interactive shell or file upload/download yet).
+
+## License
+
+`ssh-mcp` is licensed under the **MIT License**. See [LICENSE](https://github.com/drLacheheb/ssh-mcp/blob/main/LICENSE) on [GitHub](https://github.com/drLacheheb/ssh-mcp) for details.
