@@ -9,6 +9,13 @@ import { packAllMcpApps, publishMcpReleaseAssets } from './publish-mcp.ts'
 import { REPOSITORY } from './release.ts'
 
 const SHA = '0123456789abcdef0123456789abcdef01234567'
+const PUBLISHED = {
+  sha: SHA,
+  tagName: 'v0.1.0',
+  isDraft: false,
+  isPrerelease: false,
+  publishedAt: '2026-12-30T00:00:00Z'
+}
 
 async function createTempAppsRoot(): Promise<string> {
   const root = await mkdtemp(path.join(os.tmpdir(), 'ssh-mcp-release-test-'))
@@ -21,7 +28,7 @@ async function createTempAppsRoot(): Promise<string> {
   return root
 }
 
-await test('packs MCP apps locally with sha256 checksums', async () => {
+await test('packs MCP app locally with sha256 checksum', async () => {
   const appsRoot = await createTempAppsRoot()
   const outputDir = path.join(appsRoot, 'release-out')
   const bytes = Buffer.from('fake-tgz-bytes')
@@ -48,7 +55,7 @@ await test('packs MCP apps locally with sha256 checksums', async () => {
   }
 })
 
-await test('publishes stable vMAJOR.MINOR.PATCH release, restores manifest, and cleans staging', async () => {
+await test('stamps version, restores manifest, uploads to GitHub Release, and cleans staging', async () => {
   const appsRoot = await createTempAppsRoot()
   const bytes = Buffer.from('release-tarball')
   const calls: { binary: string; args: string[] }[] = []
@@ -64,14 +71,7 @@ await test('publishes stable vMAJOR.MINOR.PATCH release, restores manifest, and 
         }
         return ''
       },
-      () =>
-        Promise.resolve({
-          sha: SHA,
-          tagName: 'v0.1.0',
-          isDraft: false,
-          isPrerelease: false,
-          publishedAt: '2026-12-30T00:00:00Z'
-        })
+      () => Promise.resolve(PUBLISHED)
     )
     assert.equal(result.tag, 'v0.1.0')
     assert.equal(result.version, '0.1.0')
@@ -80,13 +80,17 @@ await test('publishes stable vMAJOR.MINOR.PATCH release, restores manifest, and 
     assert.ok(ghCall)
     assert.deepEqual(ghCall.args.slice(0, 3), ['release', 'upload', 'v0.1.0'])
     assert.deepEqual(ghCall.args.slice(5), ['--repo', REPOSITORY, '--clobber'])
+    const restored = JSON.parse(
+      await readFile(path.join(appsRoot, 'ssh-mcp/package.json'), 'utf8')
+    ) as { version: string }
+    assert.equal(restored.version, '0.1.0')
     await assert.rejects(() => access(stagingDir))
   } finally {
     await rm(appsRoot, { recursive: true, force: true })
   }
 })
 
-await test('rejects prereleases and unknown app tags before running npm or gh', async () => {
+await test('rejects prereleases and non-vMAJOR.MINOR.PATCH tags before running npm or gh', async () => {
   const appsRoot = await createTempAppsRoot()
   let invoked = false
   const spyRun = () => {
@@ -98,17 +102,11 @@ await test('rejects prereleases and unknown app tags before running npm or gh', 
       publishMcpReleaseAssets({ ref: 'refs/tags/v0.1.0-beta.1', sha: SHA, appsRoot }, spyRun)
     )
     await assert.rejects(() =>
-      publishMcpReleaseAssets(
-        { ref: 'refs/tags/unknown-mcp@0.1.0', sha: SHA, appsRoot },
-        spyRun,
-        () =>
-          Promise.resolve({
-            sha: SHA,
-            tagName: 'unknown-mcp@0.1.0',
-            isDraft: false,
-            isPrerelease: false,
-            publishedAt: '2026-12-30T00:00:00Z'
-          })
+      publishMcpReleaseAssets({ ref: 'refs/tags/ssh-mcp@0.1.0', sha: SHA, appsRoot }, spyRun)
+    )
+    await assert.rejects(() =>
+      publishMcpReleaseAssets({ ref: 'refs/tags/v0.1.0', sha: SHA, appsRoot }, spyRun, () =>
+        Promise.resolve({ ...PUBLISHED, isPrerelease: true })
       )
     )
     assert.equal(invoked, false)

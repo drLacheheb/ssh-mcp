@@ -20,7 +20,7 @@ import {
   lookupGitHubRelease,
   readReleaseContext,
   REPOSITORY,
-  resolvePublishedRelease
+  resolvePublishedVersion
 } from './release.ts'
 
 const execute = promisify(execFile)
@@ -39,7 +39,6 @@ export interface PackedMcpAsset {
 
 export interface PublishMcpResult {
   readonly tag: string
-  readonly appName?: string | undefined
   readonly version: string
   readonly assets: readonly PackedMcpAsset[]
 }
@@ -81,21 +80,6 @@ export async function discoverMcpApps(appsRoot: string): Promise<DiscoveredMcpAp
     }
   }
   return apps.sort((a, b) => a.name.localeCompare(b.name))
-}
-
-function selectTargetApps(
-  discovered: readonly DiscoveredMcpApp[],
-  appName: string | undefined
-): readonly DiscoveredMcpApp[] {
-  if (!appName) {
-    return discovered
-  }
-  const matched = discovered.filter((app) => app.name === appName)
-  if (matched.length === 0) {
-    const available = discovered.map((app) => app.name).join(', ') || '(none)'
-    throw new Error(`No MCP app named "${appName}" found (available: ${available})`)
-  }
-  return matched
 }
 
 async function writeTarballChecksum(outputDir: string, tarballName: string) {
@@ -145,7 +129,6 @@ async function packSingleApp(options: {
 export async function packAllMcpApps(options: {
   appsRoot: string
   outputDir: string
-  appName?: string | undefined
   versionOverride?: string | undefined
   run?: RunCommand | undefined
 }): Promise<PackedMcpAsset[]> {
@@ -154,10 +137,9 @@ export async function packAllMcpApps(options: {
   if (discovered.length === 0) {
     throw new Error(`No MCP apps with a bin entry found under ${options.appsRoot}`)
   }
-  const targets = selectTargetApps(discovered, options.appName)
   await mkdir(options.outputDir, { recursive: true })
   const assets: PackedMcpAsset[] = []
-  for (const app of targets) {
+  for (const app of discovered) {
     assets.push(
       await packSingleApp({
         app,
@@ -175,24 +157,24 @@ export async function publishMcpReleaseAssets(
   run: RunCommand = runCli,
   lookup: (tag: string) => Promise<GitHubReleaseInfo> = lookupGitHubRelease
 ): Promise<PublishMcpResult> {
-  const release = await resolvePublishedRelease(input.ref, input.sha, lookup)
+  const version = await resolvePublishedVersion(input.ref, input.sha, lookup)
+  const tag = `v${version}`
   const repo = input.repository ?? REPOSITORY
   const stagingDir = await mkdtemp(path.join(os.tmpdir(), 'ssh-mcp-pack-'))
   try {
     const assets = await packAllMcpApps({
       appsRoot: input.appsRoot,
       outputDir: stagingDir,
-      appName: release.appName,
-      versionOverride: release.version,
+      versionOverride: version,
       run
     })
     const uploadFiles = assets.flatMap((asset) => [asset.tarballPath, asset.checksumPath])
     await run(
       'gh',
-      ['release', 'upload', release.tag, ...uploadFiles, '--repo', repo, '--clobber'],
+      ['release', 'upload', tag, ...uploadFiles, '--repo', repo, '--clobber'],
       input.appsRoot
     )
-    return { tag: release.tag, appName: release.appName, version: release.version, assets }
+    return { tag, version, assets }
   } finally {
     await rm(stagingDir, { recursive: true, force: true })
   }
@@ -205,10 +187,10 @@ async function writeStepSummary(result: PublishMcpResult, repo: string): Promise
   }
   const lines = [`## SSH MCP Release Assets (${result.tag})`, '']
   for (const asset of result.assets) {
-    const url = `https://github.com/${repo}/releases/download/${result.tag}/${asset.tarballName}`
+    const url = `https://github.com/${repo}/releases/latest/download/${asset.tarballName}`
     lines.push(`- **${asset.packageName}** (\`${asset.tarballName}\`)`)
     lines.push(`  - SHA256: \`${asset.sha256}\``)
-    lines.push(`  - Install: \`npm install -g ${url}\``)
+    lines.push(`  - Install or update: \`npm install -g ${url}\``)
   }
   await appendFile(summaryPath, `${lines.join('\n')}\n`)
 }
@@ -223,8 +205,7 @@ async function runCliMain(): Promise<void> {
   const appsRoot = path.resolve(process.cwd(), 'apps')
   if (args.includes('--pack-only')) {
     const outputDir = path.resolve(process.cwd(), readFlagValue(args, '--out') ?? 'release')
-    const appName = readFlagValue(args, '--app')
-    const assets = await packAllMcpApps({ appsRoot, outputDir, appName })
+    const assets = await packAllMcpApps({ appsRoot, outputDir })
     for (const asset of assets) {
       console.info(`Packed ${asset.tarballName} (${asset.version}) -> ${asset.tarballPath}`)
       console.info(`  SHA256: ${asset.sha256}`)
