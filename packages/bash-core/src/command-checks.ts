@@ -21,6 +21,13 @@ const APT_CACHE_READ_SUBCOMMANDS = new Set([
   'rdepends',
   'madison'
 ])
+const TIMEDATECTL_READ_SUBS = new Set([
+  'status',
+  'show',
+  'timesync-status',
+  'show-timesync',
+  'list-timezones'
+])
 const DOCKER_VALUE_FLAGS = new Set(['-H', '--host', '--context', '-c', '--config', '-l'])
 const COMPOSE_VALUE_FLAGS = new Set([
   '-f',
@@ -31,8 +38,17 @@ const COMPOSE_VALUE_FLAGS = new Set([
   '--profile',
   '--env-file'
 ])
-const GIT_VALUE_FLAGS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace'])
+const GIT_VALUE_FLAGS = new Set(['-C', '--git-dir', '--work-tree', '--namespace'])
+const GIT_BLOCKED_FLAGS = new Set([
+  '-c',
+  '--config-env',
+  '--output',
+  '--ext-diff',
+  '--exec',
+  '--upload-pack'
+])
 const SYSTEMCTL_VALUE_FLAGS = new Set(['-H', '--host', '-M', '--machine', '--root'])
+const XXD_VALUE_FLAGS = new Set(['-c', '-g', '-l', '-s', '-o', '-n'])
 
 function flagName(arg: string): string {
   const eq = arg.indexOf('=')
@@ -154,6 +170,9 @@ function checkAwk(args: readonly string[]): boolean {
 }
 
 function checkGit(args: readonly string[]): boolean {
+  if (args.some((a) => GIT_BLOCKED_FLAGS.has(flagName(a)))) {
+    return false
+  }
   const sub = firstPositional(args, 0, GIT_VALUE_FLAGS)
   if (ALLOWED_GIT_SUBCOMMANDS.has(sub.value)) {
     return true
@@ -169,6 +188,24 @@ function checkGit(args: readonly string[]): boolean {
     return rest.length === 0 || rest.every((a) => a === '-v' || a === '--verbose' || a === 'show')
   }
   return false
+}
+
+function checkXxd(args: readonly string[]): boolean {
+  let positionals = 0
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i] ?? ''
+    if (token.startsWith('-')) {
+      if (!token.includes('=') && XXD_VALUE_FLAGS.has(token)) {
+        i += 1
+      }
+      continue
+    }
+    positionals += 1
+    if (positionals > 1) {
+      return false
+    }
+  }
+  return true
 }
 
 function checkTailscale(args: readonly string[]): boolean {
@@ -191,11 +228,35 @@ function checkJournalctl(args: readonly string[]): boolean {
   return !args.some((a) => BLOCKED_JOURNALCTL_FLAGS.has(flagName(a)) || /^-[a-zA-Z]*f/.test(a))
 }
 
+function checkDmesg(args: readonly string[]): boolean {
+  return !args.some(
+    (a) => flagName(a) === '--clear' || flagName(a) === '--read-clear' || /^-[a-zA-Z]*[cC]/.test(a)
+  )
+}
+
+function checkSort(args: readonly string[]): boolean {
+  return !args.some(
+    (a) => flagName(a) === '-o' || flagName(a) === '--output' || /^-[a-zA-Z]*o/.test(a)
+  )
+}
+
 function checkCrontab(args: readonly string[]): boolean {
   return args.includes('-l') && !args.some((a) => /^-[a-zA-Z]*[eri]/.test(a))
 }
 
 const RESTRICTED_COMMAND_CHECKERS: Readonly<Record<string, CommandChecker>> = {
+  env: (args) => args.length === 0,
+  sort: checkSort,
+  xxd: checkXxd,
+  dmesg: checkDmesg,
+  hostnamectl: (args) => {
+    const sub = firstPositional(args).value
+    return sub === '' || sub === 'status' || sub === 'hostname'
+  },
+  timedatectl: (args) => {
+    const sub = firstPositional(args).value
+    return sub === '' || TIMEDATECTL_READ_SUBS.has(sub)
+  },
   tail: (args) => !hasFollowFlag(args),
   find: (args) => !args.some((a) => BLOCKED_FIND_FLAGS.has(flagName(a))),
   journalctl: checkJournalctl,
