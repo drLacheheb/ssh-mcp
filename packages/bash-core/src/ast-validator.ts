@@ -1,0 +1,182 @@
+import { McpDomainError } from '@ssh-mcp/mcp-kit/errors'
+import type { Node } from 'web-tree-sitter'
+
+import { isAllowedRestrictedCommand } from './command-checks'
+import { parseBash } from './parser'
+import { ALLOWED_READ_ONLY_COMMANDS, BLOCKED_AST_NODES, BLOCKED_ENV_ASSIGNMENTS } from './policy'
+
+export const MAX_SCRIPT_CHARS = 8_000
+
+const RECOVERY_HINT =
+  'Use read-only Linux inspection commands or use ssh_run_write with confirm=true for state-changing commands.'
+
+function forbid(reason: string, hint = RECOVERY_HINT): never {
+  throw new McpDomainError('FORBIDDEN', reason, hint)
+}
+
+function assertScriptBasics(script: string): string {
+  const trimmed = script.trim()
+  if (trimmed.length === 0) {
+    throw new McpDomainError('VALIDATION', 'Bash script must not be empty.')
+  }
+  if (trimmed.includes('\0')) {
+    throw new McpDomainError('VALIDATION', 'Bash script must not contain null bytes.')
+  }
+  if (trimmed.length > MAX_SCRIPT_CHARS) {
+    throw new McpDomainError(
+      'VALIDATION',
+      `Bash script exceeds maximum length (${String(MAX_SCRIPT_CHARS)} chars).`
+    )
+  }
+  return trimmed
+}
+
+function stripQuotes(text: string): string {
+  const trimmed = text.trim()
+  if (
+    (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+    (trimmed.startsWith('"') && trimmed.endsWith('"'))
+  ) {
+    return trimmed.slice(1, -1)
+  }
+  return trimmed
+}
+
+function hasDynamicNode(node: Node): boolean {
+  if (
+    node.type === 'simple_expansion' ||
+    node.type === 'expansion' ||
+    node.type === 'command_substitution'
+  ) {
+    return true
+  }
+  return node.namedChildren.some((child) => hasDynamicNode(child))
+}
+
+const FD_DUP_OPS: ReadonlySet<string> = new Set(['>&', '<&'])
+const DEV_NULL_OPS: ReadonlySet<string> = new Set(['>', '>>', '&>', '&>>'])
+
+function validateFileRedirect(node: Node): void {
+  const destNode = node.childForFieldName('destination')
+  const dest = destNode ? stripQuotes(destNode.text) : ''
+  const operator = node.children.find((child) => !child.isNamed)?.text ?? ''
+  if (operator === '<') {
+    return
+  }
+  if (FD_DUP_OPS.has(operator) && /^[0-9]+$/.test(dest)) {
+    return
+  }
+  if (DEV_NULL_OPS.has(operator) && dest === '/dev/null') {
+    return
+  }
+  forbid(`File redirection is blocked in read-only mode: ${node.text}`)
+}
+
+function validateVariableAssignment(node: Node): void {
+  const nameNode = node.childForFieldName('name')
+  const name = nameNode?.text.trim() ?? ''
+  if (BLOCKED_ENV_ASSIGNMENTS.has(name)) {
+    forbid(`Modifying environment variable "${name}" is blocked in read-only mode.`)
+  }
+}
+
+function extractCommandArgs(commandNode: Node): readonly string[] {
+  const args: string[] = []
+  let seenName = false
+  for (const child of commandNode.namedChildren) {
+    if (child.type === 'command_name') {
+      seenName = true
+      continue
+    }
+    if (!seenName) {
+      continue
+    }
+    if (
+      child.type === 'file_redirect' ||
+      child.type === 'heredoc_redirect' ||
+      child.type === 'herestring_redirect'
+    ) {
+      continue
+    }
+    args.push(stripQuotes(child.text))
+  }
+  return args
+}
+
+function validateCommand(node: Node): void {
+  const nameNode = node.childForFieldName('name')
+  if (nameNode?.type !== 'command_name' || hasDynamicNode(nameNode)) {
+    forbid('Dynamic or expansion-based command names are blocked in read-only mode.')
+  }
+  const rawName = stripQuotes(nameNode.text)
+  if (rawName.includes('\\')) {
+    forbid(`Backslash-escaped command name is blocked: ${nameNode.text}`)
+  }
+  const baseName = rawName.replace(/^.*\//, '').toLowerCase()
+  if (baseName === 'sudo') {
+    forbid(
+      'Inline sudo inside the script is blocked in read-only mode.',
+      'Remove sudo from the script and pass sudo=true to ssh_run_readonly instead.'
+    )
+  }
+  if (ALLOWED_READ_ONLY_COMMANDS.has(baseName)) {
+    return
+  }
+  const args = extractCommandArgs(node)
+  if (isAllowedRestrictedCommand(baseName, args)) {
+    return
+  }
+  forbid(`Command or write operation not allowed in read-only mode: ${rawName}`)
+}
+
+function walkReadOnly(node: Node): void {
+  const blocked = BLOCKED_AST_NODES.get(node.type)
+  if (blocked) {
+    forbid(blocked)
+  }
+  if (node.type === 'file_redirect') {
+    validateFileRedirect(node)
+  } else if (node.type === 'variable_assignment') {
+    validateVariableAssignment(node)
+  } else if (node.type === 'command') {
+    validateCommand(node)
+  }
+  for (const child of node.namedChildren) {
+    walkReadOnly(child)
+  }
+}
+
+export async function validateBashReadOnly(script: string): Promise<string> {
+  const cleaned = assertScriptBasics(script)
+  const tree = await parseBash(cleaned)
+  try {
+    if (tree.rootNode.hasError) {
+      throw new McpDomainError(
+        'VALIDATION',
+        'Bash script contains a syntax error according to tree-sitter-bash.',
+        'Fix the Bash syntax and retry.'
+      )
+    }
+    walkReadOnly(tree.rootNode)
+    return cleaned
+  } finally {
+    tree.delete()
+  }
+}
+
+export async function validateBashSyntax(script: string): Promise<string> {
+  const cleaned = assertScriptBasics(script)
+  const tree = await parseBash(cleaned)
+  try {
+    if (tree.rootNode.hasError) {
+      throw new McpDomainError(
+        'VALIDATION',
+        'Bash script contains a syntax error according to tree-sitter-bash.',
+        'Fix the Bash syntax and retry.'
+      )
+    }
+    return cleaned
+  } finally {
+    tree.delete()
+  }
+}
