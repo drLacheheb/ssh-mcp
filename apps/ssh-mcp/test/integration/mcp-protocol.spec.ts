@@ -1,0 +1,203 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { DEFAULT_KEYCHAIN_SERVICE, type SshHostProfile } from '@ssh-mcp/ssh-core'
+import { describe, expect, it } from 'vitest'
+
+import { buildSshMcpServer } from '../../src/container'
+import { FakeSshShellGateway } from '../mocks/FakeSshShellGateway'
+
+const TEST_HOSTS: readonly SshHostProfile[] = [
+  {
+    alias: 'win-01',
+    host: '192.0.2.10',
+    port: 22,
+    username: 'ops',
+    os: 'windows',
+    keychainService: DEFAULT_KEYCHAIN_SERVICE
+  },
+  {
+    alias: 'linux-01',
+    host: '192.0.2.20',
+    port: 22,
+    username: 'deploy',
+    os: 'linux',
+    keychainService: DEFAULT_KEYCHAIN_SERVICE
+  }
+]
+
+async function connectInMemoryMcp(
+  hosts: readonly SshHostProfile[] = TEST_HOSTS,
+  getHosts?: () => Promise<readonly SshHostProfile[]>
+) {
+  const gateway = new FakeSshShellGateway()
+  const server = buildSshMcpServer(
+    {
+      hosts,
+      keychainService: DEFAULT_KEYCHAIN_SERVICE,
+      connectTimeoutMs: 5_000,
+      maxOutputBytes: 64 * 1024
+    },
+    { gateway, ...(getHosts ? { getHosts } : {}) }
+  )
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+  const client = new Client({ name: 'test-client', version: '1.0.0' })
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)])
+  return { client, server, gateway }
+}
+
+describe('Unified SSH MCP protocol surface', () => {
+  it('registers ssh_list_hosts, ssh_run_readonly, and ssh_run_write with annotations and outputSchema', async () => {
+    const { client, server } = await connectInMemoryMcp()
+    try {
+      const { tools } = await client.listTools()
+      expect(tools.map((tool) => tool.name).sort()).toEqual([
+        'ssh_list_hosts',
+        'ssh_run_readonly',
+        'ssh_run_write'
+      ])
+      expect(tools.every((tool) => Boolean(tool.outputSchema))).toBe(true)
+
+      const writeTool = tools.find((tool) => tool.name === 'ssh_run_write')
+      expect(writeTool?.annotations?.destructiveHint).toBe(true)
+      expect(writeTool?.annotations?.readOnlyHint).toBe(false)
+    } finally {
+      await Promise.all([client.close(), server.close()])
+    }
+  })
+
+  it('lists both Windows and Linux hosts with shell kind and keychain readiness', async () => {
+    const { client, server, gateway } = await connectInMemoryMcp()
+    gateway.keychainReady = false
+    try {
+      const result = await client.callTool({ name: 'ssh_list_hosts', arguments: {} })
+      expect(result.isError).not.toBe(true)
+      const structured = result.structuredContent as {
+        readonly hosts: readonly {
+          readonly alias: string
+          readonly os: string
+          readonly shell: string
+          readonly keychainReady: boolean
+          readonly storeHint?: string
+        }[]
+      }
+      expect(structured.hosts).toHaveLength(2)
+      expect(structured.hosts[0]).toMatchObject({
+        alias: 'win-01',
+        os: 'windows',
+        shell: 'powershell',
+        keychainReady: false
+      })
+      expect(structured.hosts[1]).toMatchObject({
+        alias: 'linux-01',
+        os: 'linux',
+        shell: 'bash',
+        keychainReady: false
+      })
+      expect(structured.hosts[0]?.storeHint).toContain('ssh-mcp --set-password win-01')
+    } finally {
+      await Promise.all([client.close(), server.close()])
+    }
+  })
+
+  it('routes Windows hosts to tree-sitter-pwsh and Linux hosts to tree-sitter-bash concurrently', async () => {
+    const { client, server, gateway } = await connectInMemoryMcp()
+    try {
+      const [winOk, linuxOk] = await Promise.all([
+        client.callTool({
+          name: 'ssh_run_readonly',
+          arguments: { host: 'win-01', script: 'Get-Service W3SVC' }
+        }),
+        client.callTool({
+          name: 'ssh_run_readonly',
+          arguments: { host: 'linux-01', script: 'docker ps && uptime', sudo: true }
+        })
+      ])
+      expect(winOk.isError).not.toBe(true)
+      expect(linuxOk.isError).not.toBe(true)
+
+      const winBlocked = await client.callTool({
+        name: 'ssh_run_readonly',
+        arguments: { host: 'win-01', script: 'Stop-Service Spooler' }
+      })
+      expect(winBlocked.isError).toBe(true)
+
+      const winSudo = await client.callTool({
+        name: 'ssh_run_readonly',
+        arguments: { host: 'win-01', script: 'Get-Date', sudo: true }
+      })
+      expect(winSudo.isError).toBe(true)
+
+      const linuxBlocked = await client.callTool({
+        name: 'ssh_run_readonly',
+        arguments: { host: 'linux-01', script: 'rm -rf /tmp/demo' }
+      })
+      expect(linuxBlocked.isError).toBe(true)
+
+      expect(gateway.executions).toHaveLength(2)
+      expect(gateway.executions.map((e) => `${e.shell}:${String(e.sudo)}`).sort()).toEqual([
+        'bash:true',
+        'powershell:false'
+      ])
+    } finally {
+      await Promise.all([client.close(), server.close()])
+    }
+  })
+
+  it('requires confirm=true for ssh_run_write and checks OS-specific syntax', async () => {
+    const { client, server, gateway } = await connectInMemoryMcp()
+    try {
+      const unconfirmed = await client.callTool({
+        name: 'ssh_run_write',
+        arguments: { host: 'linux-01', script: 'systemctl restart nginx', confirm: false }
+      })
+      expect(unconfirmed.isError).toBe(true)
+
+      const winWrite = await client.callTool({
+        name: 'ssh_run_write',
+        arguments: { host: 'win-01', script: 'Restart-Service Spooler', confirm: true }
+      })
+      expect(winWrite.isError).not.toBe(true)
+
+      const linuxWrite = await client.callTool({
+        name: 'ssh_run_write',
+        arguments: {
+          host: 'linux-01',
+          script: 'systemctl restart nginx',
+          sudo: true,
+          confirm: true
+        }
+      })
+      expect(linuxWrite.isError).not.toBe(true)
+      expect(gateway.executions.map((e) => `${e.shell}:${String(e.sudo)}`)).toEqual([
+        'powershell:false',
+        'bash:true'
+      ])
+    } finally {
+      await Promise.all([client.close(), server.close()])
+    }
+  })
+
+  it('hot-reloads hosts on each call and rejects unknown aliases', async () => {
+    let dynamicHosts: readonly SshHostProfile[] = []
+    const { client, server, gateway } = await connectInMemoryMcp([], () =>
+      Promise.resolve(dynamicHosts)
+    )
+    try {
+      const before = await client.callTool({ name: 'ssh_list_hosts', arguments: {} })
+      expect((before.structuredContent as { hosts: unknown[] }).hosts).toHaveLength(0)
+
+      dynamicHosts = TEST_HOSTS
+      const after = await client.callTool({ name: 'ssh_list_hosts', arguments: {} })
+      expect((after.structuredContent as { hosts: unknown[] }).hosts).toHaveLength(2)
+
+      const denied = await client.callTool({
+        name: 'ssh_run_readonly',
+        arguments: { host: 'unknown-host', script: 'uptime' }
+      })
+      expect(denied.isError).toBe(true)
+      expect(gateway.executions).toHaveLength(0)
+    } finally {
+      await Promise.all([client.close(), server.close()])
+    }
+  })
+})

@@ -1,0 +1,46 @@
+{
+  "name": "ssh-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Unified AST-guarded SSH MCP server for Windows (PowerShell) and Linux (Bash) backed by the OS secure keychain",
+  "license": "MIT",
+  "type": "module",
+  "homepage": "https://github.com/drLacheheb/ssh-mcp",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/drLacheheb/ssh-mcp.git",
+    "directory": "apps/ssh-mcp"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "ssh-mcp": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node build.ts",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@napi-rs/keyring": "^2.1.3"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@ssh-mcp/bash-core": "workspace:*",
+    "@ssh-mcp/keychain": "workspace:*",
+    "@ssh-mcp/mcp-kit": "workspace:*",
+    "@ssh-mcp/powershell-core": "workspace:*",
+    "@ssh-mcp/ssh-core": "workspace:*",
+    "@types/node": "^26.4.0",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2",
+    "zod": "^4.5.4"
+  }
+}
