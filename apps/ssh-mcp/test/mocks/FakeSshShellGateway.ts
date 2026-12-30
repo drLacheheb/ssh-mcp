@@ -1,4 +1,11 @@
-import type { SshExecResult, SshHostProfile, SshTargetOs } from '@ssh-mcp/ssh-core'
+import type {
+  ISshFileTransfer,
+  SftpTransferOptions,
+  SftpTransferResult,
+  SshExecResult,
+  SshHostProfile,
+  SshTargetOs
+} from '@ssh-mcp/ssh-core'
 
 import type { ShellRunRequest } from '../../src/application/use-cases'
 import type { ShellExecutor } from '../../src/container'
@@ -12,14 +19,26 @@ export interface RecordedSshExecution {
   readonly strict: boolean
 }
 
+export interface RecordedSftpTransfer {
+  readonly direction: 'download' | 'upload'
+  readonly profile: SshHostProfile
+  readonly options: SftpTransferOptions
+}
+
 export class FakeSshShellGateway {
   readonly executions: RecordedSshExecution[] = []
+  readonly transfers: RecordedSftpTransfer[] = []
   keychainReady = true
   nextResult: Partial<SshExecResult> = {}
 
   readonly executors: Readonly<Record<SshTargetOs, ShellExecutor>> = {
     windows: (req) => this.#record('powershell', req, 'WIN-01\n'),
     linux: (req) => this.#record('bash', req, 'linux-01\n')
+  }
+
+  readonly fileTransfer: ISshFileTransfer = {
+    downloadFile: (profile, options) => this.#recordTransfer('download', profile, options),
+    uploadFile: (profile, options) => this.#recordTransfer('upload', profile, options)
   }
 
   hasKeychainPassword = (_profile: SshHostProfile): Promise<boolean> =>
@@ -45,6 +64,23 @@ export class FakeSshShellGateway {
       stderr: this.nextResult.stderr ?? '',
       durationMs: this.nextResult.durationMs ?? 12,
       truncated: this.nextResult.truncated ?? false
+    })
+  }
+
+  #recordTransfer(
+    direction: 'download' | 'upload',
+    profile: SshHostProfile,
+    options: SftpTransferOptions
+  ): Promise<SftpTransferResult> {
+    this.transfers.push({ direction, profile, options })
+    return Promise.resolve({
+      hostAlias: profile.alias,
+      remotePath: options.remotePath,
+      localPath: options.localPath,
+      bytes: 128,
+      sha256: 'a'.repeat(64),
+      overwritten: Boolean(options.overwrite),
+      durationMs: 15
     })
   }
 }

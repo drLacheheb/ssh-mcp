@@ -35,10 +35,12 @@ async function connectInMemoryMcp(
       hosts,
       keychainService: DEFAULT_KEYCHAIN_SERVICE,
       connectTimeoutMs: 5_000,
-      maxOutputBytes: 64 * 1024
+      maxOutputBytes: 64 * 1024,
+      maxTransferBytes: 50 * 1024 * 1024
     },
     {
       executors: gateway.executors,
+      fileTransfer: gateway.fileTransfer,
       hasKeychainPassword: gateway.hasKeychainPassword,
       ...(getHosts ? { getHosts } : {})
     }
@@ -50,21 +52,37 @@ async function connectInMemoryMcp(
 }
 
 describe('Unified SSH MCP protocol surface', () => {
-  it('registers ssh_list_hosts, ssh_run_readonly, and ssh_run_write with annotations and outputSchema', async () => {
+  it('registers all five SSH and SFTP tools with annotations and outputSchema', async () => {
     const { client, server } = await connectInMemoryMcp()
     try {
       const { tools } = await client.listTools()
       expect(tools.map((tool) => tool.name).sort()).toEqual([
+        'ssh_download_file',
         'ssh_list_hosts',
         'ssh_run_readonly',
-        'ssh_run_write'
+        'ssh_run_write',
+        'ssh_upload_file'
       ])
       expect(tools.every((tool) => Boolean(tool.outputSchema))).toBe(true)
 
       const writeTool = tools.find((tool) => tool.name === 'ssh_run_write')
-      expect(writeTool?.annotations?.destructiveHint).toBe(true)
-      expect(writeTool?.annotations?.readOnlyHint).toBe(false)
-      expect(writeTool?.annotations?.idempotentHint).toBe(false)
+      expect(writeTool?.annotations).toMatchObject({
+        destructiveHint: true,
+        readOnlyHint: false,
+        idempotentHint: false
+      })
+      const uploadTool = tools.find((tool) => tool.name === 'ssh_upload_file')
+      expect(uploadTool?.annotations).toMatchObject({
+        destructiveHint: true,
+        readOnlyHint: false,
+        idempotentHint: false
+      })
+      const downloadTool = tools.find((tool) => tool.name === 'ssh_download_file')
+      expect(downloadTool?.annotations).toMatchObject({
+        destructiveHint: false,
+        readOnlyHint: false,
+        idempotentHint: false
+      })
     } finally {
       await Promise.all([client.close(), server.close()])
     }
@@ -207,6 +225,68 @@ describe('Unified SSH MCP protocol surface', () => {
       expect(denied.isError).toBe(true)
       expect(JSON.stringify(denied.content)).toContain('win-01 (windows), linux-01 (linux)')
       expect(gateway.executions).toHaveLength(0)
+    } finally {
+      await Promise.all([client.close(), server.close()])
+    }
+  })
+
+  it('supports ssh_download_file and confirmed ssh_upload_file with path normalization and guards', async () => {
+    const { client, server, gateway } = await connectInMemoryMcp()
+    try {
+      const dl = await client.callTool({
+        name: 'ssh_download_file',
+        arguments: {
+          host: 'win-01',
+          remotePath: 'C:\\Logs\\app.log',
+          localPath: '/tmp/app.log'
+        }
+      })
+      expect(dl.isError).not.toBe(true)
+      expect(dl.structuredContent).toMatchObject({
+        host: 'win-01',
+        os: 'windows',
+        direction: 'download',
+        remotePath: '/C:/Logs/app.log',
+        localPath: '/tmp/app.log',
+        bytes: 128
+      })
+
+      const unconfirmed = await client.callTool({
+        name: 'ssh_upload_file',
+        arguments: {
+          host: 'linux-01',
+          localPath: '/tmp/app.conf',
+          remotePath: '/etc/app.conf',
+          confirm: false
+        }
+      })
+      expect(unconfirmed.isError).toBe(true)
+
+      const traversal = await client.callTool({
+        name: 'ssh_download_file',
+        arguments: {
+          host: 'linux-01',
+          remotePath: '/var/log/../etc/shadow',
+          localPath: '/tmp/shadow'
+        }
+      })
+      expect(traversal.isError).toBe(true)
+
+      const ul = await client.callTool({
+        name: 'ssh_upload_file',
+        arguments: {
+          host: 'linux-01',
+          localPath: '/tmp/app.conf',
+          remotePath: '/tmp/remote.conf',
+          overwrite: true,
+          confirm: true
+        }
+      })
+      expect(ul.isError).not.toBe(true)
+      expect(gateway.transfers.map((t) => `${t.direction}:${t.options.remotePath}`)).toEqual([
+        'download:/C:/Logs/app.log',
+        'upload:/tmp/remote.conf'
+      ])
     } finally {
       await Promise.all([client.close(), server.close()])
     }

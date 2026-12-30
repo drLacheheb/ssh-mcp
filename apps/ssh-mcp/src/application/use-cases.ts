@@ -1,17 +1,19 @@
 import { McpDomainError } from '@ssh-mcp/mcp-kit/errors'
 import {
   checkHostsKeychainStatus,
+  type ISshFileTransfer,
+  normalizeRemotePath,
   resolveAllowedHost,
   type SshExecResult,
   type SshHostProfile,
   type SshHostStatus,
   type SshShellKind,
-  type SshTargetOs
+  type SshTargetOs,
+  validateLocalPath
 } from '@ssh-mcp/ssh-core'
 
-const DEFAULT_TIMEOUT_SECONDS = 30
-const MIN_TIMEOUT_SECONDS = 5
-const MAX_TIMEOUT_SECONDS = 90
+const EXEC_TIMEOUT_BOUNDS = { defaultSec: 30, minSec: 5, maxSec: 90 } as const
+const TRANSFER_TIMEOUT_BOUNDS = { defaultSec: 60, minSec: 5, maxSec: 300 } as const
 
 export interface ShellRunRequest {
   readonly profile: SshHostProfile
@@ -57,24 +59,54 @@ export interface RunSshOutput {
   readonly truncated: boolean
 }
 
+export interface DownloadFileInput {
+  readonly host: string
+  readonly remotePath: string
+  readonly localPath: string
+  readonly overwrite?: boolean | undefined
+  readonly timeoutSeconds?: number | undefined
+}
+
+export interface UploadFileInput extends DownloadFileInput {
+  readonly confirm: boolean
+}
+
+export interface FileTransferOutput {
+  readonly host: string
+  readonly os: SshTargetOs
+  readonly direction: 'download' | 'upload'
+  readonly remotePath: string
+  readonly localPath: string
+  readonly bytes: number
+  readonly sha256: string
+  readonly overwritten: boolean
+  readonly durationMs: number
+}
+
 export interface SshUseCases {
   listHosts(): Promise<ListHostsOutput>
   runReadOnly(input: RunReadOnlyInput): Promise<RunSshOutput>
   runWrite(input: RunWriteInput): Promise<RunSshOutput>
+  downloadFile(input: DownloadFileInput): Promise<FileTransferOutput>
+  uploadFile(input: UploadFileInput): Promise<FileTransferOutput>
 }
 
 export interface SshUseCasesDeps {
   readonly getHosts: () => Promise<readonly SshHostProfile[]>
   readonly hasKeychainPassword: (profile: SshHostProfile) => Promise<boolean>
   readonly strategies: Readonly<Record<SshTargetOs, IShellStrategy>>
+  readonly fileTransfer: ISshFileTransfer
 }
 
-function resolveTimeoutMs(timeoutSeconds: number | undefined): number {
-  const seconds = timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS
-  if (seconds < MIN_TIMEOUT_SECONDS || seconds > MAX_TIMEOUT_SECONDS) {
+function resolveTimeoutMs(
+  timeoutSeconds: number | undefined,
+  bounds: { readonly defaultSec: number; readonly minSec: number; readonly maxSec: number }
+): number {
+  const seconds = timeoutSeconds ?? bounds.defaultSec
+  if (seconds < bounds.minSec || seconds > bounds.maxSec) {
     throw new McpDomainError(
       'VALIDATION',
-      `timeoutSeconds must be between ${String(MIN_TIMEOUT_SECONDS)} and ${String(MAX_TIMEOUT_SECONDS)}.`
+      `timeoutSeconds must be between ${String(bounds.minSec)} and ${String(bounds.maxSec)}.`
     )
   }
   return seconds * 1000
@@ -106,7 +138,7 @@ async function runValidatedScript(
 ): Promise<RunSshOutput> {
   const hosts = await deps.getHosts()
   const profile = resolveAllowedHost(hosts, input.host)
-  const timeoutMs = resolveTimeoutMs(input.timeoutSeconds)
+  const timeoutMs = resolveTimeoutMs(input.timeoutSeconds, EXEC_TIMEOUT_BOUNDS)
   const useSudo = input.sudo ?? false
   const strategy = deps.strategies[profile.os]
 
@@ -142,6 +174,40 @@ async function runValidatedScript(
   }
 }
 
+async function runFileTransfer(
+  deps: SshUseCasesDeps,
+  input: DownloadFileInput,
+  direction: 'download' | 'upload'
+): Promise<FileTransferOutput> {
+  const hosts = await deps.getHosts()
+  const profile = resolveAllowedHost(hosts, input.host)
+  const timeoutMs = resolveTimeoutMs(input.timeoutSeconds, TRANSFER_TIMEOUT_BOUNDS)
+  const localPath = validateLocalPath(input.localPath)
+  const remotePath = normalizeRemotePath(input.remotePath, profile.os)
+  const transferOptions = {
+    remotePath,
+    localPath,
+    overwrite: input.overwrite ?? false,
+    timeoutMs
+  }
+  const result =
+    direction === 'download'
+      ? await deps.fileTransfer.downloadFile(profile, transferOptions)
+      : await deps.fileTransfer.uploadFile(profile, transferOptions)
+
+  return {
+    host: profile.alias,
+    os: profile.os,
+    direction,
+    remotePath: result.remotePath,
+    localPath: result.localPath,
+    bytes: result.bytes,
+    sha256: result.sha256,
+    overwritten: result.overwritten,
+    durationMs: result.durationMs
+  }
+}
+
 export function createSshUseCases(deps: SshUseCasesDeps): SshUseCases {
   return {
     async listHosts(): Promise<ListHostsOutput> {
@@ -167,6 +233,21 @@ export function createSshUseCases(deps: SshUseCasesDeps): SshUseCases {
         )
       }
       return runValidatedScript(deps, input, 'write')
+    },
+
+    downloadFile(input: DownloadFileInput): Promise<FileTransferOutput> {
+      return runFileTransfer(deps, input, 'download')
+    },
+
+    uploadFile(input: UploadFileInput): Promise<FileTransferOutput> {
+      if (!input.confirm) {
+        throw new McpDomainError(
+          'VALIDATION',
+          'File upload requires confirm=true.',
+          'Review the local and remote paths with the user and retry ssh_upload_file with confirm=true.'
+        )
+      }
+      return runFileTransfer(deps, input, 'upload')
     }
   }
 }

@@ -8,12 +8,13 @@ import { validatePowerShellReadOnly, validatePowerShellSyntax } from '@ssh-mcp/p
 import { SshPowerShellRunner } from '@ssh-mcp/powershell-core/ssh'
 import {
   buildSecretLookup,
+  type ISshFileTransfer,
   type SshExecResult,
   type SshHostProfile,
   type SshTargetOs
 } from '@ssh-mcp/ssh-core'
 import { resolveRuntimeHosts, type SshRuntimeConfig } from '@ssh-mcp/ssh-core/config'
-import { Ssh2Transport } from '@ssh-mcp/ssh-core/ssh'
+import { Ssh2FileTransfer, Ssh2Transport } from '@ssh-mcp/ssh-core/ssh'
 
 import {
   createSshUseCases,
@@ -26,6 +27,7 @@ export type ShellExecutor = (request: ShellRunRequest) => Promise<SshExecResult>
 
 export interface SshContainerOverrides {
   readonly executors?: Readonly<Record<SshTargetOs, ShellExecutor>> | undefined
+  readonly fileTransfer?: ISshFileTransfer | undefined
   readonly hasKeychainPassword?: ((profile: SshHostProfile) => Promise<boolean>) | undefined
   readonly getHosts?: (() => Promise<readonly SshHostProfile[]>) | undefined
 }
@@ -95,6 +97,14 @@ export function buildSshMcpServer(
 ): McpServer {
   const secrets = new KeyringSecretStore()
   const executors = overrides.executors ?? buildDefaultExecutors(config, secrets)
+  const fileTransfer =
+    overrides.fileTransfer ??
+    new Ssh2FileTransfer({
+      secrets,
+      cliName: 'ssh-mcp',
+      connectTimeoutMs: config.connectTimeoutMs,
+      defaultMaxTransferBytes: config.maxTransferBytes
+    })
   const hasKeychainPassword =
     overrides.hasKeychainPassword ??
     ((profile: SshHostProfile) => secrets.hasSecret(buildSecretLookup(profile)))
@@ -109,7 +119,8 @@ export function buildSshMcpServer(
     useCases: createSshUseCases({
       getHosts,
       hasKeychainPassword,
-      strategies: createShellStrategies(executors)
+      strategies: createShellStrategies(executors),
+      fileTransfer
     })
   })
 }
