@@ -80,7 +80,8 @@ function validateImportModule(args: readonly string[]): void {
   }
 }
 
-function validateNativeApp(baseName: string, args: readonly string[]): boolean {
+function validateNativeApp(rawExe: string, args: readonly string[]): boolean {
+  const baseName = rawExe.replace(/\.exe$/, '')
   if (ALLOWED_READ_ONLY_APPS.has(baseName)) {
     return true
   }
@@ -88,7 +89,7 @@ function validateNativeApp(baseName: string, args: readonly string[]): boolean {
     return args.every((arg) => ALLOWED_IPCONFIG_FLAGS.has(arg.toLowerCase()))
   }
   const firstArg = args[0]?.toLowerCase() ?? ''
-  if (baseName === 'sc') {
+  if (rawExe === 'sc.exe') {
     return ALLOWED_SC_SUBCOMMANDS.has(firstArg)
   }
   if (baseName === 'appcmd') {
@@ -161,8 +162,8 @@ export function validatePowerShellCommand(node: Node): void {
   if (validateCanonicalCmdlet(rawName, lower)) {
     return
   }
-  const normalizedExe = lower.replace(/^.*[\\/]/, '').replace(/\.exe$/, '')
-  if (validateNativeApp(normalizedExe, args)) {
+  const rawExe = lower.replace(/^.*[\\/]/, '')
+  if (validateNativeApp(rawExe, args)) {
     return
   }
   forbidPowerShell(`Command or alias not allowed in read-only mode: ${rawName}`)

@@ -62,6 +62,7 @@ describe('powershell-core tree-sitter-pwsh AST validator', () => {
     ['backtick obfuscated cmdlet', 'Ge`t-Service Spooler'],
     ['using assembly directive', 'using assembly System.Web'],
     ['raw mutating exe taskkill', 'taskkill /IM notepad.exe /F'],
+    ['bare sc alias (= Set-Content)', 'sc query -Path C:\\Temp\\pwn.txt'],
     ['sc.exe stop', 'sc.exe stop Spooler'],
     ['net.exe password change', 'net user ops NewPass123'],
     ['net.exe /add flag', 'net user guest2 /add'],
