@@ -10,6 +10,7 @@
     "mcp",
     "model-context-protocol",
     "ssh",
+    "sftp",
     "powershell",
     "bash",
     "tree-sitter",
