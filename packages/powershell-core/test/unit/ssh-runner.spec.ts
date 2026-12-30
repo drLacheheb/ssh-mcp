@@ -1,4 +1,3 @@
-import type { ISecretStore } from '@ssh-mcp/keychain'
 import {
   DEFAULT_KEYCHAIN_SERVICE,
   type ISshTransport,
@@ -34,16 +33,9 @@ describe('SshPowerShellRunner', () => {
         })
       }
     }
-    const secrets: ISecretStore = {
-      getSecret: () => Promise.resolve('demo-pass'),
-      hasSecret: () => Promise.resolve(true),
-      setSecret: () => Promise.resolve(),
-      deleteSecret: () => Promise.resolve(true)
-    }
 
     const runner = new SshPowerShellRunner({
       transport,
-      secrets,
       maxOutputBytes: 64 * 1024
     })
 

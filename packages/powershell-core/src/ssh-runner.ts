@@ -1,10 +1,4 @@
-import type { ISecretStore } from '@ssh-mcp/keychain'
-import {
-  buildSecretLookup,
-  type ISshTransport,
-  type SshExecResult,
-  type SshHostProfile
-} from '@ssh-mcp/ssh-core'
+import type { ISshTransport, SshExecResult, SshHostProfile } from '@ssh-mcp/ssh-core'
 
 import type { IPowerShellGateway, PowerShellExecOptions } from './types'
 
@@ -12,7 +6,6 @@ const POWERSHELL_STDIN_COMMAND = 'powershell.exe -NoProfile -NonInteractive -Com
 
 export interface SshPowerShellRunnerOptions {
   readonly transport: ISshTransport
-  readonly secrets: ISecretStore
   readonly maxOutputBytes: number
 }
 
@@ -32,12 +25,10 @@ function wrapUtf8Session(script: string, stopOnError: boolean): string {
 
 export class SshPowerShellRunner implements IPowerShellGateway {
   readonly #transport: ISshTransport
-  readonly #secrets: ISecretStore
   readonly #maxOutputBytes: number
 
   constructor(options: SshPowerShellRunnerOptions) {
     this.#transport = options.transport
-    this.#secrets = options.secrets
     this.#maxOutputBytes = options.maxOutputBytes
   }
 
@@ -52,9 +43,5 @@ export class SshPowerShellRunner implements IPowerShellGateway {
       timeoutMs: options.timeoutMs,
       maxOutputBytes: this.#maxOutputBytes
     })
-  }
-
-  hasKeychainPassword(profile: SshHostProfile): Promise<boolean> {
-    return this.#secrets.hasSecret(buildSecretLookup(profile))
   }
 }

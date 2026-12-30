@@ -11,5 +11,4 @@ export interface IPowerShellGateway {
     validatedScript: string,
     options: PowerShellExecOptions
   ): Promise<SshExecResult>
-  hasKeychainPassword(profile: SshHostProfile): Promise<boolean>
 }

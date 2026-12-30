@@ -71,8 +71,4 @@ export class SshBashRunner implements IBashGateway {
       maxOutputBytes: this.#maxOutputBytes
     })
   }
-
-  hasKeychainPassword(profile: SshHostProfile): Promise<boolean> {
-    return this.#secrets.hasSecret(buildSecretLookup(profile))
-  }
 }

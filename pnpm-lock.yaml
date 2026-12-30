@@ -327,9 +327,6 @@ importers:
 
   packages/powershell-core:
     dependencies:
-      '@ssh-mcp/keychain':
-        specifier: workspace:*
-        version: link:../keychain
       '@ssh-mcp/mcp-kit':
         specifier: workspace:*
         version: link:../mcp-kit

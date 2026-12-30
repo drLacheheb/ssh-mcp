@@ -15,7 +15,6 @@
   },
   "dependencies": {
     "@ssh-mcp/mcp-kit": "workspace:*",
-    "@ssh-mcp/keychain": "workspace:*",
     "@ssh-mcp/ssh-core": "workspace:*",
     "tree-sitter-pwsh": "^0.38.1",
     "web-tree-sitter": "^0.27.3"

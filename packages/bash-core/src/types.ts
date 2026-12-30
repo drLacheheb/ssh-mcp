@@ -12,5 +12,4 @@ export interface IBashGateway {
     validatedScript: string,
     options: BashExecOptions
   ): Promise<SshExecResult>
-  hasKeychainPassword(profile: SshHostProfile): Promise<boolean>
 }
