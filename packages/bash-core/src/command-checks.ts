@@ -1,7 +1,7 @@
+import { checkGit } from './git-checks'
 import {
   ALLOWED_DOCKER_GROUP_SUBCOMMANDS,
   ALLOWED_DOCKER_SUBCOMMANDS,
-  ALLOWED_GIT_SUBCOMMANDS,
   BLOCKED_CURL_FLAGS
 } from './policy'
 import {
@@ -22,21 +22,21 @@ const COMPOSE_VALUE_FLAGS = new Set([
   '--profile',
   '--env-file'
 ])
-const GIT_VALUE_FLAGS = new Set(['-C', '--git-dir', '--work-tree', '--namespace'])
-const GIT_BLOCKED_FLAGS = new Set([
-  '-c',
-  '--config-env',
-  '--output',
-  '--ext-diff',
-  '--exec',
-  '--upload-pack'
-])
 const SED_SUB_EXEC_OR_WRITE =
-  /(?:^|[;\s])s([^\s\\])(?:\\.|(?!\1).)*\1(?:\\.|(?!\1).)*\1[a-zA-Z0-9]*[ew]/
+  /(?:^|[;{\s])s([^\s\\])(?:\\.|(?!\1).)*\1(?:\\.|(?!\1).)*\1[a-zA-Z0-9]*[ew]/
 const SED_CMD_EXEC_OR_WRITE =
-  /(?:^|[;\s])(?:\d+|\$|\/[^/]*\/)?(?:,(?:\d+|\$|\/[^/]*\/))?\s*(?:e(?:\s|$|;)|w\s*\S)/
+  /(?:^|[;{\s])(?:\d+|\$|\/[^/]*\/)?(?:,(?:\d+|\$|\/[^/]*\/))?\s*(?:e(?:\s|$|;|})|[wW]\s*\S)/
 const AWK_UNSAFE_PATTERN = /\bsystem\s*\(|\bgetline\b|@load\b|@include\b|>>|(?<!\|)\|(?!\|)/i
 const AWK_PRINT_REDIRECT = /\b(?:print|printf)\b[^;}\n]*>/i
+const AWK_BLOCKED_LONG_FLAGS = new Set([
+  '--include',
+  '--file',
+  '--exec',
+  '--load',
+  '--pretty-print',
+  '--profile',
+  '--debug'
+])
 
 function isNonStreamingDockerSub(sub: string, rest: readonly string[]): boolean {
   if (sub === 'logs') {
@@ -97,7 +97,7 @@ function checkCurl(args: readonly string[]): boolean {
     if (BLOCKED_CURL_FLAGS.has(flag)) {
       return false
     }
-    if (token.startsWith('-') && !token.startsWith('--') && /^-[a-zA-Z]*[dFToOK]/.test(flag)) {
+    if (token.startsWith('-') && !token.startsWith('--') && /^-[a-zA-Z]*[dFToOKDc]/.test(flag)) {
       return false
     }
     const method = extractCurlMethod(args, i)
@@ -120,6 +120,42 @@ function readInlineOrNext(
   return { value: args[index + 1] ?? '', step: 1 }
 }
 
+function extractShortExprFlag(
+  token: string,
+  nextArg: string | undefined,
+  skipValueFlags: ReadonlySet<string>
+): { readonly value: string; readonly step: number } | undefined {
+  if (!token.startsWith('-') || token.startsWith('--') || token.length < 2) {
+    return undefined
+  }
+  if (skipValueFlags.has(token.slice(0, 2))) {
+    return undefined
+  }
+  const idx = token.indexOf('e', 1)
+  if (idx === -1 || !/^[a-zA-Z]*$/.test(token.slice(1, idx))) {
+    return undefined
+  }
+  if (idx < token.length - 1) {
+    return { value: token.slice(idx + 1), step: 0 }
+  }
+  return { value: nextArg ?? '', step: 1 }
+}
+
+function matchExprFlag(
+  args: readonly string[],
+  index: number,
+  options: {
+    readonly exprFlags: ReadonlySet<string>
+    readonly skipValueFlags: ReadonlySet<string>
+  }
+): { readonly value: string; readonly step: number } | undefined {
+  const token = args[index] ?? ''
+  if (options.exprFlags.has(flagName(token))) {
+    return readInlineOrNext(args, index)
+  }
+  return extractShortExprFlag(token, args[index + 1], options.skipValueFlags)
+}
+
 function collectProgramScripts(
   args: readonly string[],
   exprFlags: ReadonlySet<string>,
@@ -128,15 +164,17 @@ function collectProgramScripts(
   const explicit: string[] = []
   let firstPos: string | undefined
   for (let i = 0; i < args.length; i += 1) {
-    const token = args[i] ?? ''
-    if (exprFlags.has(flagName(token))) {
-      const arg = readInlineOrNext(args, i)
-      explicit.push(arg.value)
-      i += arg.step
+    const matched = matchExprFlag(args, i, { exprFlags, skipValueFlags })
+    if (matched) {
+      explicit.push(matched.value)
+      i += matched.step
       continue
     }
+    const token = args[i] ?? ''
     if (token.startsWith('-')) {
-      i += !token.includes('=') && skipValueFlags.has(token) ? 1 : 0
+      if (!token.includes('=') && skipValueFlags.has(token)) {
+        i += 1
+      }
       continue
     }
     firstPos ??= token
@@ -167,10 +205,13 @@ function checkSed(args: readonly string[]): boolean {
 
 function isUnsafeAwkFlag(arg: string): boolean {
   const flag = flagName(arg)
-  if (flag === '--include' || flag === '--file') {
+  if (AWK_BLOCKED_LONG_FLAGS.has(flag)) {
     return true
   }
-  return arg.startsWith('-') && !arg.startsWith('--') && /^-[a-zA-Z]*[if]/.test(flag)
+  if (!arg.startsWith('-') || arg.startsWith('--') || /^-[Fv]/.test(arg)) {
+    return false
+  }
+  return /^-[a-zA-Z]*[ifElopD]/.test(flag)
 }
 
 function checkAwk(args: readonly string[]): boolean {
@@ -185,27 +226,6 @@ function checkAwk(args: readonly string[]): boolean {
   return scripts.every(
     (script) => !AWK_UNSAFE_PATTERN.test(script) && !AWK_PRINT_REDIRECT.test(script)
   )
-}
-
-function checkGit(args: readonly string[]): boolean {
-  if (args.some((a) => GIT_BLOCKED_FLAGS.has(flagName(a)))) {
-    return false
-  }
-  const sub = firstPositional(args, 0, GIT_VALUE_FLAGS)
-  if (ALLOWED_GIT_SUBCOMMANDS.has(sub.value)) {
-    return true
-  }
-  const rest = args.slice(sub.index + 1)
-  if (sub.value === 'branch') {
-    return !rest.some((a) => /^-(d|D|m|M|c|C)|^--(delete|move|copy)/.test(a))
-  }
-  if (sub.value === 'tag') {
-    return rest.length === 0 || rest.some((a) => a === '-l' || a === '--list')
-  }
-  if (sub.value === 'remote') {
-    return rest.length === 0 || rest.every((a) => a === '-v' || a === '--verbose' || a === 'show')
-  }
-  return false
 }
 
 const RESTRICTED_COMMAND_CHECKERS: Readonly<Record<string, CommandChecker>> = {

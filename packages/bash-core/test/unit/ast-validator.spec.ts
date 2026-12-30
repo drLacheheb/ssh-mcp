@@ -31,6 +31,9 @@ describe('validateBashReadOnly (tree-sitter-bash WASM AST)', () => {
     'ping -c 2 127.0.0.1',
     'git status && git log -n 5 --oneline',
     'git -C /opt/repo status',
+    'git branch -a && git branch --show-current && git branch --contains HEAD && git tag -l "v*"',
+    'uniq -c /var/log/syslog',
+    'awk -Fe "{print $1}" /etc/hosts',
     'crontab -l && lsb_release -a && getent hosts localhost && lsattr /etc/hosts',
     'env && hostnamectl status && timedatectl status && dmesg -T && sort /etc/hosts && xxd -l 64 /etc/hosts',
     'hostname -f && date -Iseconds && arp -an && route -n && tree -L 2 /etc && rg -i root /etc/passwd',
@@ -65,8 +68,13 @@ describe('validateBashReadOnly (tree-sitter-bash WASM AST)', () => {
     'dmesg -C',
     'dmesg -c',
     'git -c core.fsmonitor=id status',
+    'git -ccore.pager=id log',
+    'git branch pwn-branch',
+    'git branch --set-upstream-to=origin/main',
+    'git tag -d v1 -l',
     'git log --output=/tmp/out',
     'xxd /etc/hosts /tmp/out.txt',
+    'uniq /etc/hosts /tmp/pwn',
     'rg --pre /bin/sh foo /etc/hosts',
     'arp -d 192.0.2.1',
     'arp -s 192.0.2.1 00:11:22:33:44:55',
@@ -84,10 +92,24 @@ describe('validateBashReadOnly (tree-sitter-bash WASM AST)', () => {
     'curl -XPOST http://127.0.0.1:8080/api',
     'curl -o/tmp/out http://127.0.0.1:8080/file',
     'curl -dfoo http://127.0.0.1:8080/api',
+    'curl -D /tmp/pwn http://127.0.0.1:8080/health',
+    'curl -c /tmp/pwn http://127.0.0.1:8080/health',
+    'curl --trace /tmp/pwn http://127.0.0.1:8080/health',
+    'curl --stderr /tmp/pwn http://127.0.0.1:8080/health',
     'sed -n "1e id" /etc/hosts',
+    'sed -e"1e touch /tmp/pwn" /etc/hosts',
+    'sed -e p -ne "1e touch /tmp/pwn" /etc/hosts',
+    'sed "1W /tmp/pwn" /etc/hosts',
+    'sed "1{e id}" /etc/hosts',
+    'sed "1{w /tmp/pwn}" /etc/hosts',
     'sed "s#a#b#e" /etc/hosts',
     'sed "s/a/b/w/tmp/out" /etc/hosts',
     'awk -f/tmp/evil.awk /etc/hosts',
+    'gawk -e\'BEGIN{system("id")}\'',
+    'gawk -E /tmp/evil.awk',
+    'gawk -l /tmp/evil.so "{print}"',
+    'gawk -o /tmp/pwn "{print}" /etc/hosts',
+    'gawk -p /tmp/pwn "{print}" /etc/hosts',
     'awk \'{ print "x" > "/tmp/out" }\' /etc/hosts',
     'awk \'{ print "x" | "sh" }\' /etc/hosts',
     'crontab -l /tmp/evil',
@@ -100,8 +122,11 @@ describe('validateBashReadOnly (tree-sitter-bash WASM AST)', () => {
     'mpstat 1',
     'sar 1',
     'find /tmp -delete',
+    'find /tmp -del""ete',
+    'find /tmp -\\delete',
     'find /tmp -exec rm {} \\;',
     'sed -i "s/a/b/" /tmp/file',
+    'sed -""i "s/a/b/" /tmp/file',
     'awk \'BEGIN { system("id") }\'',
     'sysctl -w net.ipv4.ip_forward=1',
     'ip addr add 192.0.2.5/24 dev eth0',
@@ -127,6 +152,9 @@ describe('validateBashReadOnly (tree-sitter-bash WASM AST)', () => {
     await expect(validateBashReadOnly('if true; then echo hi')).rejects.toThrow(McpDomainError)
     await expect(validateBashSyntax('if true; then echo hi')).rejects.toThrow(McpDomainError)
     await expect(validateBashSyntax('sudo systemctl restart nginx')).rejects.toThrow(McpDomainError)
+    await expect(validateBashSyntax('su""do systemctl restart nginx')).rejects.toThrow(
+      McpDomainError
+    )
     await expect(validateBashSyntax('systemctl restart nginx')).resolves.toBe(
       'systemctl restart nginx'
     )

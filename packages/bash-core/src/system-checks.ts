@@ -27,6 +27,14 @@ const TIMEDATECTL_READ_SUBS = new Set([
 const ROUTE_MUTATE_VERBS = new Set(['add', 'del', 'delete', 'flush'])
 const SYSTEMCTL_VALUE_FLAGS = new Set(['-H', '--host', '-M', '--machine', '--root'])
 const XXD_VALUE_FLAGS = new Set(['-c', '-g', '-l', '-s', '-o', '-n'])
+const UNIQ_VALUE_FLAGS = new Set([
+  '-f',
+  '-s',
+  '-w',
+  '--skip-fields',
+  '--skip-chars',
+  '--check-chars'
+])
 const STAT_VALUE_FLAGS = new Set(['-f', '-s', '-e', '-p', '-P', '-I', '-j', '-S'])
 const NUMERIC_ARG_PATTERN = /^\d+(?:\.\d+)?$/
 const DPKG_READ_FLAGS = new Set([
@@ -98,12 +106,12 @@ export function firstPositional(
   return { value: '', index: -1 }
 }
 
-function checkXxd(args: readonly string[]): boolean {
+function hasAtMostOnePositional(args: readonly string[], valueFlags: ReadonlySet<string>): boolean {
   let positionals = 0
   for (let i = 0; i < args.length; i += 1) {
     const token = args[i] ?? ''
     if (token.startsWith('-')) {
-      if (!token.includes('=') && XXD_VALUE_FLAGS.has(token)) {
+      if (!token.includes('=') && valueFlags.has(token)) {
         i += 1
       }
       continue
@@ -245,7 +253,8 @@ export const SYSTEM_COMMAND_CHECKERS: Readonly<Record<string, CommandChecker>> =
   route: (args) => !args.some((a) => ROUTE_MUTATE_VERBS.has(a.toLowerCase())),
   hostname: checkHostname,
   date: checkDate,
-  xxd: checkXxd,
+  xxd: (args) => hasAtMostOnePositional(args, XXD_VALUE_FLAGS),
+  uniq: (args) => hasAtMostOnePositional(args, UNIQ_VALUE_FLAGS),
   dmesg: (args) =>
     !args.some(
       (a) =>

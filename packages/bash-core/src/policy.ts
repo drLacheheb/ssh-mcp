@@ -20,7 +20,6 @@ export const ALLOWED_READ_ONLY_COMMANDS: ReadonlySet<string> = new Set([
   'fgrep',
   'zcat',
   'zgrep',
-  'uniq',
   'cut',
   'tr',
   'paste',
@@ -214,7 +213,19 @@ export const BLOCKED_CURL_FLAGS: ReadonlySet<string> = new Set([
   '--remote-name',
   '--remote-name-all',
   '-K',
-  '--config'
+  '--config',
+  '-D',
+  '--dump-header',
+  '-c',
+  '--cookie-jar',
+  '--trace',
+  '--trace-ascii',
+  '--stderr',
+  '--output-dir',
+  '--etag-save',
+  '--hsts',
+  '--alt-svc',
+  '--libcurl'
 ])
 
 export const BLOCKED_ENV_ASSIGNMENTS: ReadonlySet<string> = new Set([
