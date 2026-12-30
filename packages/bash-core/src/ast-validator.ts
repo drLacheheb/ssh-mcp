@@ -62,20 +62,20 @@ const ANSI_C_ESCAPE_PATTERN =
 const UNQUOTED_BRACE_PATTERN = /(?<!\\)\{[^}]*,[^}]*\}/
 
 function decodeSingleAnsiCEscape(seq: string): string {
-  if (seq.startsWith('x')) {
-    return String.fromCharCode(Number.parseInt(seq.slice(1), 16))
-  }
-  if (seq.startsWith('u') || seq.startsWith('U')) {
-    const code = Number.parseInt(seq.slice(1), 16)
-    return code <= 0x10ffff ? String.fromCodePoint(code) : `\\${seq}`
-  }
   if (/^[0-7]/.test(seq)) {
     return String.fromCharCode(Number.parseInt(seq, 8) & 0xff)
   }
-  if (seq.startsWith('c') && seq.length === 2) {
+  if (seq.length === 1) {
+    return ANSI_C_SIMPLE_ESCAPES[seq] ?? `\\${seq}`
+  }
+  if (seq.startsWith('x')) {
+    return String.fromCharCode(Number.parseInt(seq.slice(1), 16))
+  }
+  if (seq.startsWith('c')) {
     return String.fromCharCode(seq.toUpperCase().charCodeAt(1) ^ 64)
   }
-  return ANSI_C_SIMPLE_ESCAPES[seq] ?? `\\${seq}`
+  const code = Number.parseInt(seq.slice(1), 16)
+  return code <= 0x10ffff ? String.fromCodePoint(code) : `\\${seq}`
 }
 
 function decodeAnsiCEscapes(raw: string): string {
