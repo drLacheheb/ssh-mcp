@@ -1,5 +1,5 @@
-import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { writeFileSync } from 'node:fs'
 import {
   appendFile,
   mkdir,
@@ -13,19 +13,19 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
-import { promisify } from 'node:util'
 
 import {
   type GitHubReleaseInfo,
   lookupGitHubRelease,
   readReleaseContext,
   REPOSITORY,
-  resolvePublishedVersion
+  resolvePublishedVersion,
+  runCli,
+  runCliInteractive,
+  type RunCommand
 } from './release.ts'
 
-const execute = promisify(execFile)
-
-export type RunCommand = (binary: 'npm' | 'gh', args: string[], cwd: string) => Promise<string>
+export type { RunCommand } from './release.ts'
 
 export interface PackedMcpAsset {
   readonly packageName: string
@@ -41,25 +41,6 @@ export interface PublishMcpResult {
   readonly tag: string
   readonly version: string
   readonly assets: readonly PackedMcpAsset[]
-}
-
-async function runCli(binary: 'npm' | 'gh', args: string[], cwd: string): Promise<string> {
-  const { stdout } = await execute(binary, args, { cwd })
-  return stdout.trim()
-}
-
-function runCliInteractive(binary: 'npm' | 'gh', args: string[], cwd: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(binary, args, { cwd, stdio: 'inherit' })
-    child.on('error', reject)
-    child.on('close', (code) => {
-      if (code === 0) {
-        resolve('')
-        return
-      }
-      reject(new Error(`${binary} ${args.join(' ')} exited with code ${String(code)}`))
-    })
-  })
 }
 
 interface AppManifest {
@@ -116,14 +97,22 @@ async function withPublishableManifest<T>(
   const targetVersion = options.versionOverride ?? options.app.version
   const parsed = JSON.parse(raw) as Record<string, unknown>
   const { devDependencies: _dev, ...publishable } = parsed
+  const restoreOnSignal = () => {
+    writeFileSync(manifestPath, raw, 'utf8')
+    process.exit(130)
+  }
   await writeFile(
     manifestPath,
     `${JSON.stringify({ ...publishable, version: targetVersion }, null, 2)}\n`,
     'utf8'
   )
+  process.once('SIGINT', restoreOnSignal)
+  process.once('SIGTERM', restoreOnSignal)
   try {
     return await action(targetVersion)
   } finally {
+    process.off('SIGINT', restoreOnSignal)
+    process.off('SIGTERM', restoreOnSignal)
     await writeFile(manifestPath, raw, 'utf8')
   }
 }

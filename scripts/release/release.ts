@@ -1,8 +1,33 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import process from 'node:process'
 import { promisify } from 'node:util'
 
 const execute = promisify(execFile)
+
+export type RunCommand = (binary: 'npm' | 'gh', args: string[], cwd: string) => Promise<string>
+
+export async function runCli(binary: 'npm' | 'gh', args: string[], cwd: string): Promise<string> {
+  const { stdout } = await execute(binary, args, { cwd })
+  return stdout.trim()
+}
+
+export function runCliInteractive(
+  binary: 'npm' | 'gh',
+  args: string[],
+  cwd: string
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(binary, args, { cwd, stdio: 'inherit' })
+    child.on('error', reject)
+    child.on('close', (code) => {
+      if (code === 0) {
+        resolve('')
+        return
+      }
+      reject(new Error(`${binary} ${args.join(' ')} exited with code ${String(code)}`))
+    })
+  })
+}
 
 export const REPOSITORY = 'drLacheheb/ssh-mcp'
 
