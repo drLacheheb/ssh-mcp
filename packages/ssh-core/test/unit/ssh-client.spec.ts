@@ -1,0 +1,55 @@
+import { EventEmitter } from 'node:events'
+
+import type { ISecretStore } from '@ssh-mcp/keychain'
+import { McpDomainError } from '@ssh-mcp/mcp-kit/errors'
+import type { Client } from 'ssh2'
+import { describe, expect, it } from 'vitest'
+
+import { DEFAULT_KEYCHAIN_SERVICE, type SshHostProfile } from '../../src'
+import { Ssh2Transport } from '../../src/ssh-client'
+
+const PROFILE: SshHostProfile = {
+  alias: 'win-01',
+  host: '192.0.2.10',
+  port: 22,
+  username: 'ops',
+  os: 'windows',
+  keychainService: DEFAULT_KEYCHAIN_SERVICE
+}
+
+function createSecretStore(secret: string): ISecretStore {
+  return {
+    getSecret: () => Promise.resolve(secret),
+    hasSecret: () => Promise.resolve(true),
+    setSecret: () => Promise.resolve(),
+    deleteSecret: () => Promise.resolve(true)
+  }
+}
+
+describe('Ssh2Transport', () => {
+  it('survives follow-up socket errors after handshake timeout without uncaught crash', async () => {
+    let destroyed = false
+    const emitter = new EventEmitter()
+    const fakeClient = Object.assign(emitter, {
+      connect() {
+        queueMicrotask(() => {
+          emitter.emit('error', new Error('Timed out while waiting for handshake'))
+        })
+      },
+      destroy() {
+        destroyed = true
+      },
+      end() {
+        emitter.emit('error', new Error('ECONNRESET after timeout'))
+      }
+    }) as unknown as Client
+
+    const transport = new Ssh2Transport({
+      secrets: createSecretStore('demo-pass'),
+      clientFactory: () => fakeClient
+    })
+
+    await expect(transport.exec(PROFILE, { command: 'Get-Date' })).rejects.toThrow(McpDomainError)
+    expect(destroyed).toBe(true)
+  })
+})
