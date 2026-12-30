@@ -82,6 +82,9 @@ Or run with `npx` without installing globally:
 - **Strict Host List and Output Protection**
   - Only connects to hosts you explicitly added; the AI cannot connect to random IP addresses.
   - Keeps read-only and write tools separate, trims oversized output, and strips passwords if they ever appear in command output.
+- **SFTP File Download and Upload**
+  - Downloads remote files and uploads local files on both Windows and Linux hosts over SFTP with SHA-256 verification.
+  - Requires full paths, blocks `..` traversal, refuses to overwrite existing files unless `overwrite: true`, enforces a 50 MB size cap by default, and requires `confirm: true` for uploads.
 
 ## Platform Support
 
@@ -102,13 +105,15 @@ Or run with `npx` without installing globally:
 
 ## MCP Tools
 
-| Tool               | Type      | Inputs                                                           | What It Does                                                          |
-| :----------------- | :-------- | :--------------------------------------------------------------- | :-------------------------------------------------------------------- |
-| `ssh_list_hosts`   | Read-only | _(none)_                                                         | Lists your saved hosts, their OS, and whether each password is ready. |
-| `ssh_run_readonly` | Read-only | `host`, `script`, `sudo?`, `timeoutSeconds?`                     | Checks that the script is read-only, then runs it over SSH.           |
-| `ssh_run_write`    | Write     | `host`, `script`, `confirm` (`true`), `sudo?`, `timeoutSeconds?` | Runs state-changing commands when `confirm: true` is passed.          |
+| Tool                | Type      | Inputs                                                                                 | What It Does                                                                 |
+| :------------------ | :-------- | :------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------- |
+| `ssh_list_hosts`    | Read-only | _(none)_                                                                               | Lists your saved hosts, their OS, and whether each password is ready.        |
+| `ssh_run_readonly`  | Read-only | `host`, `script`, `sudo?`, `timeoutSeconds?`                                           | Checks that the script is read-only, then runs it over SSH.                  |
+| `ssh_run_write`     | Write     | `host`, `script`, `confirm` (`true`), `sudo?`, `timeoutSeconds?`                       | Runs state-changing commands when `confirm: true` is passed.                 |
+| `ssh_download_file` | SFTP      | `host`, `remotePath`, `localPath`, `overwrite?`, `timeoutSeconds?`                     | Downloads a remote file over SFTP to a local path with SHA-256 verification. |
+| `ssh_upload_file`   | Write     | `host`, `localPath`, `remotePath`, `confirm` (`true`), `overwrite?`, `timeoutSeconds?` | Uploads a local file over SFTP when `confirm: true` is passed.               |
 
-`sudo` is Linux-only. `timeoutSeconds` defaults to `30` (range `5` to `90`).
+`sudo` is Linux-only. Command `timeoutSeconds` defaults to `30` (range `5` to `90`); SFTP transfer `timeoutSeconds` defaults to `60` (range `5` to `300`).
 
 ### Example
 
@@ -148,18 +153,19 @@ Run `ssh-mcp` with no flags to start the MCP server, or manage saved hosts from 
 
 Passwords always come from your OS keychain, but you can override the host list or limits with environment variables if needed:
 
-| Variable                 | Default   | Purpose                                            |
-| :----------------------- | :-------- | :------------------------------------------------- |
-| `SSH_HOSTS_FILE`         | unset     | Path to a JSON file with host entries              |
-| `SSH_HOSTS_JSON`         | unset     | Inline JSON array of host entries (overrides file) |
-| `SSH_KEYCHAIN_SERVICE`   | `ssh-mcp` | Custom keychain service name                       |
-| `SSH_CONNECT_TIMEOUT_MS` | `10000`   | SSH connection timeout in ms                       |
-| `SSH_MAX_OUTPUT_BYTES`   | `16384`   | Max output bytes returned before trimming          |
+| Variable                 | Default    | Purpose                                              |
+| :----------------------- | :--------- | :--------------------------------------------------- |
+| `SSH_HOSTS_FILE`         | unset      | Path to a JSON file with host entries                |
+| `SSH_HOSTS_JSON`         | unset      | Inline JSON array of host entries (overrides file)   |
+| `SSH_KEYCHAIN_SERVICE`   | `ssh-mcp`  | Custom keychain service name                         |
+| `SSH_CONNECT_TIMEOUT_MS` | `10000`    | SSH connection timeout in ms                         |
+| `SSH_MAX_OUTPUT_BYTES`   | `16384`    | Max output bytes returned before trimming            |
+| `SSH_MAX_TRANSFER_BYTES` | `52428800` | Max SFTP file transfer size in bytes (default 50 MB) |
 
 ## Current Limits
 
 - Uses OS keychain passwords (SSH private keys, `ssh-agent`, and jump hosts are not supported yet).
-- Runs one stateless command per call (no persistent interactive shell or file upload/download yet).
+- Runs one stateless command per call (no persistent interactive shell yet).
 
 ## License
 
