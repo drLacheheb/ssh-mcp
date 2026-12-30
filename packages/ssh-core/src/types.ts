@@ -29,3 +29,26 @@ export interface SshExecResult {
 export interface ISshTransport {
   exec(profile: SshHostProfile, options: SshExecOptions): Promise<SshExecResult>
 }
+
+export interface SftpTransferOptions {
+  readonly remotePath: string
+  readonly localPath: string
+  readonly overwrite?: boolean | undefined
+  readonly timeoutMs?: number | undefined
+  readonly maxTransferBytes?: number | undefined
+}
+
+export interface SftpTransferResult {
+  readonly hostAlias: string
+  readonly remotePath: string
+  readonly localPath: string
+  readonly bytes: number
+  readonly sha256: string
+  readonly overwritten: boolean
+  readonly durationMs: number
+}
+
+export interface ISshFileTransfer {
+  downloadFile(profile: SshHostProfile, options: SftpTransferOptions): Promise<SftpTransferResult>
+  uploadFile(profile: SshHostProfile, options: SftpTransferOptions): Promise<SftpTransferResult>
+}

@@ -5,6 +5,7 @@ import { McpDomainError } from '@ssh-mcp/mcp-kit/errors'
 import { z } from 'zod'
 
 import { buildHostsLookup, DEFAULT_KEYCHAIN_SERVICE, filterHostsByOs } from './host-registry'
+import { DEFAULT_MAX_TRANSFER_BYTES } from './sftp-path'
 import type { SshHostProfile, SshTargetOs } from './types'
 
 export interface SshRuntimeConfig {
@@ -12,6 +13,7 @@ export interface SshRuntimeConfig {
   readonly keychainService: string
   readonly connectTimeoutMs: number
   readonly maxOutputBytes: number
+  readonly maxTransferBytes: number
 }
 
 export interface ReadSshRuntimeConfigOptions {
@@ -122,7 +124,8 @@ export function readSshRuntimeConfig(
     hosts,
     keychainService,
     connectTimeoutMs: parseEnvInt(env.SSH_CONNECT_TIMEOUT_MS, 10_000),
-    maxOutputBytes: parseEnvInt(env.SSH_MAX_OUTPUT_BYTES, 16 * 1024)
+    maxOutputBytes: parseEnvInt(env.SSH_MAX_OUTPUT_BYTES, 16 * 1024),
+    maxTransferBytes: parseEnvInt(env.SSH_MAX_TRANSFER_BYTES, DEFAULT_MAX_TRANSFER_BYTES)
   }
 }
 

@@ -13,6 +13,8 @@ import {
 } from './ssh-connection'
 import type { ISshTransport, SshExecOptions, SshExecResult, SshHostProfile } from './types'
 
+export { Ssh2FileTransfer, type Ssh2FileTransferOptions } from './sftp-client'
+
 export interface Ssh2TransportOptions {
   readonly secrets: ISecretStore
   readonly cliName?: string | undefined

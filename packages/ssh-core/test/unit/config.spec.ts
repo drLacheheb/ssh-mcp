@@ -48,10 +48,14 @@ function createFakeStore(): ISecretStore {
 }
 
 describe('ssh-core config and host status', () => {
-  it('returns an empty allowlist when neither SSH_HOSTS_JSON nor SSH_HOSTS_FILE is configured', () => {
+  it('returns an empty allowlist and default transfer limit when env vars are unset', () => {
     const config = readSshRuntimeConfig({}, { os: 'windows' })
     expect(config.hosts).toEqual([])
     expect(config.keychainService).toBe(DEFAULT_KEYCHAIN_SERVICE)
+    expect(config.maxTransferBytes).toBe(50 * 1024 * 1024)
+
+    const custom = readSshRuntimeConfig({ SSH_MAX_TRANSFER_BYTES: '1048576' })
+    expect(custom.maxTransferBytes).toBe(1_048_576)
   })
 
   it('parses SSH_HOSTS_JSON filtered by target OS and rejects invalid JSON', () => {

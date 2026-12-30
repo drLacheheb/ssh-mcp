@@ -10,8 +10,17 @@ export {
 } from './host-registry'
 export { checkHostsKeychainStatus, type SshHostStatus, type SshShellKind } from './host-status'
 export { redactSecrets, truncateOutput, type TruncateResult } from './redact'
+export {
+  assertTransferSizeLimit,
+  DEFAULT_MAX_TRANSFER_BYTES,
+  normalizeRemotePath,
+  validateLocalPath
+} from './sftp-path'
 export type {
+  ISshFileTransfer,
   ISshTransport,
+  SftpTransferOptions,
+  SftpTransferResult,
   SshExecOptions,
   SshExecResult,
   SshHostProfile,
