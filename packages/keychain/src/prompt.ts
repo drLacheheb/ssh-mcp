@@ -11,6 +11,17 @@ async function readPipedText(): Promise<string> {
     .replace(/\r?\n$/, '')
 }
 
+function applySecretInput(current: string, text: string): string {
+  if (text.startsWith('\u001b')) {
+    return current
+  }
+  let next = current
+  for (const ch of text) {
+    next = ch === '\u007f' || ch === '\b' ? next.slice(0, -1) : `${next}${ch}`
+  }
+  return next
+}
+
 function readHiddenTtyLine(prompt: string): Promise<string> {
   process.stderr.write(prompt)
   return new Promise((resolve, reject) => {
@@ -24,19 +35,19 @@ function readHiddenTtyLine(prompt: string): Promise<string> {
     }
     const onData = (chunk: Buffer) => {
       const text = chunk.toString('utf8')
-      if (text.includes('\u0003')) {
+      if (text.includes('\u0003') || text.includes('\u0004')) {
         cleanup()
         reject(new Error('Secret entry cancelled.'))
         return
       }
       const nl = text.search(/[\r\n]/)
       if (nl >= 0) {
-        chars += text.slice(0, nl)
+        chars = applySecretInput(chars, text.slice(0, nl))
         cleanup()
         resolve(chars)
         return
       }
-      chars = text === '\u007f' || text === '\b' ? chars.slice(0, -1) : `${chars}${text}`
+      chars = applySecretInput(chars, text)
     }
     stdin.setRawMode(true)
     stdin.resume()
