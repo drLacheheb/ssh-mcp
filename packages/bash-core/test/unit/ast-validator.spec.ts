@@ -33,6 +33,7 @@ describe('validateBashReadOnly (tree-sitter-bash WASM AST)', () => {
     'git -C /opt/repo status',
     'git branch -a && git branch --show-current && git branch --contains HEAD && git tag -l "v*"',
     'uniq -c /var/log/syslog',
+    "cut -d $'\\t' -f 1 /etc/hosts",
     'awk -Fe "{print $1}" /etc/hosts',
     'crontab -l && lsb_release -a && getent hosts localhost && lsattr /etc/hosts',
     'env && hostnamectl status && timedatectl status && dmesg -T && sort /etc/hosts && xxd -l 64 /etc/hosts',
@@ -124,9 +125,16 @@ describe('validateBashReadOnly (tree-sitter-bash WASM AST)', () => {
     'find /tmp -delete',
     'find /tmp -del""ete',
     'find /tmp -\\delete',
+    "find /tmp $'\\x2ddelete'",
+    'find /tmp -{del,e}te',
     'find /tmp -exec rm {} \\;',
     'sed -i "s/a/b/" /tmp/file',
     'sed -""i "s/a/b/" /tmp/file',
+    'sed $\'\\x2di\' "s/a/b/" /tmp/file',
+    "sed $'1\\x65 id' /etc/hosts",
+    'sed -{i,n} "s/a/b/" /tmp/file',
+    'declare -n x=PATH; x=/tmp',
+    'unset PATH && ls',
     'awk \'BEGIN { system("id") }\'',
     'sysctl -w net.ipv4.ip_forward=1',
     'ip addr add 192.0.2.5/24 dev eth0',
@@ -153,6 +161,9 @@ describe('validateBashReadOnly (tree-sitter-bash WASM AST)', () => {
     await expect(validateBashSyntax('if true; then echo hi')).rejects.toThrow(McpDomainError)
     await expect(validateBashSyntax('sudo systemctl restart nginx')).rejects.toThrow(McpDomainError)
     await expect(validateBashSyntax('su""do systemctl restart nginx')).rejects.toThrow(
+      McpDomainError
+    )
+    await expect(validateBashSyntax("$'\\x73udo' systemctl restart nginx")).rejects.toThrow(
       McpDomainError
     )
     await expect(validateBashSyntax('systemctl restart nginx')).resolves.toBe(

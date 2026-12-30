@@ -42,6 +42,46 @@ function assertScriptBasics(script: string): string {
   return trimmed
 }
 
+const ANSI_C_SIMPLE_ESCAPES: Readonly<Record<string, string>> = {
+  a: '\u0007',
+  b: '\b',
+  e: '\u001b',
+  E: '\u001b',
+  f: '\f',
+  n: '\n',
+  r: '\r',
+  t: '\t',
+  v: '\v',
+  '\\': '\\',
+  "'": "'",
+  '"': '"',
+  '?': '?'
+}
+const ANSI_C_ESCAPE_PATTERN =
+  /\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|c.|.)/g
+const UNQUOTED_BRACE_PATTERN = /(?<!\\)\{[^}]*,[^}]*\}/
+
+function decodeSingleAnsiCEscape(seq: string): string {
+  if (seq.startsWith('x')) {
+    return String.fromCharCode(Number.parseInt(seq.slice(1), 16))
+  }
+  if (seq.startsWith('u') || seq.startsWith('U')) {
+    const code = Number.parseInt(seq.slice(1), 16)
+    return code <= 0x10ffff ? String.fromCodePoint(code) : `\\${seq}`
+  }
+  if (/^[0-7]/.test(seq)) {
+    return String.fromCharCode(Number.parseInt(seq, 8) & 0xff)
+  }
+  if (seq.startsWith('c') && seq.length === 2) {
+    return String.fromCharCode(seq.toUpperCase().charCodeAt(1) ^ 64)
+  }
+  return ANSI_C_SIMPLE_ESCAPES[seq] ?? `\\${seq}`
+}
+
+function decodeAnsiCEscapes(raw: string): string {
+  return raw.replace(ANSI_C_ESCAPE_PATTERN, (_full, seq: string) => decodeSingleAnsiCEscape(seq))
+}
+
 function unquoteBashNode(node: Node): string {
   if (node.type === 'raw_string') {
     return node.text.slice(1, -1)
@@ -50,7 +90,7 @@ function unquoteBashNode(node: Node): string {
     return node.text.slice(1, -1).replace(/\\(["\\$`])/g, '$1')
   }
   if (node.type === 'ansi_c_string') {
-    return node.text.slice(2, -1)
+    return decodeAnsiCEscapes(node.text.slice(2, -1))
   }
   if (node.type === 'concatenation' || node.type === 'command_name') {
     return node.children.map(unquoteBashNode).join('')
@@ -59,6 +99,27 @@ function unquoteBashNode(node: Node): string {
     return node.text.replace(/\\(.)/g, '$1')
   }
   return node.text
+}
+
+function collectUnquotedText(node: Node): string {
+  if (node.type === 'raw_string' || node.type === 'string' || node.type === 'ansi_c_string') {
+    return '_'
+  }
+  if (node.type === 'word' || node.children.length === 0) {
+    return node.text
+  }
+  return node.children.map(collectUnquotedText).join('')
+}
+
+function hasBraceExpressionNode(node: Node): boolean {
+  if (node.type === 'brace_expression') {
+    return true
+  }
+  return node.children.some(hasBraceExpressionNode)
+}
+
+function hasUnquotedBraceExpansion(node: Node): boolean {
+  return hasBraceExpressionNode(node) || UNQUOTED_BRACE_PATTERN.test(collectUnquotedText(node))
 }
 
 function hasDynamicNode(node: Node): boolean {
@@ -99,8 +160,8 @@ function validateVariableAssignment(node: Node): void {
   }
 }
 
-function extractCommandArgs(commandNode: Node): readonly string[] {
-  const args: string[] = []
+function extractCommandArgNodes(commandNode: Node): readonly Node[] {
+  const argNodes: Node[] = []
   let seenName = false
   for (const child of commandNode.namedChildren) {
     if (child.type === 'command_name') {
@@ -117,9 +178,9 @@ function extractCommandArgs(commandNode: Node): readonly string[] {
     ) {
       continue
     }
-    args.push(unquoteBashNode(child))
+    argNodes.push(child)
   }
-  return args
+  return argNodes
 }
 
 function validateCommand(node: Node): void {
@@ -141,8 +202,14 @@ function validateCommand(node: Node): void {
   if (ALLOWED_READ_ONLY_COMMANDS.has(baseName)) {
     return
   }
-  const args = extractCommandArgs(node)
-  if (isAllowedRestrictedCommand(baseName, args)) {
+  const argNodes = extractCommandArgNodes(node)
+  if (argNodes.some(hasUnquotedBraceExpansion)) {
+    forbid(
+      `Unquoted brace expansion is blocked on restricted command "${rawName}" in read-only mode.`,
+      'Pass explicit flags and arguments without {a,b} brace expansion.'
+    )
+  }
+  if (isAllowedRestrictedCommand(baseName, argNodes.map(unquoteBashNode))) {
     return
   }
   const hint = STREAMING_COMMANDS.has(baseName) ? STREAMING_HINT : RECOVERY_HINT

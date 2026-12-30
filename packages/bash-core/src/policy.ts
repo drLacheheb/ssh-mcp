@@ -246,5 +246,10 @@ export const BLOCKED_ENV_ASSIGNMENTS: ReadonlySet<string> = new Set([
 export const BLOCKED_AST_NODES: ReadonlyMap<string, string> = new Map([
   ['function_definition', 'Defining shell functions is blocked in read-only mode.'],
   ['process_substitution', 'Process substitution (<(...) / >(...)) is blocked in read-only mode.'],
-  ['heredoc_redirect', 'Here-documents (<<) are blocked in read-only mode.']
+  ['heredoc_redirect', 'Here-documents (<<) are blocked in read-only mode.'],
+  [
+    'declaration_command',
+    'Shell declaration commands (export/declare/typeset/readonly/local) are blocked in read-only mode.'
+  ],
+  ['unset_command', 'Unsetting shell variables or functions (unset) is blocked in read-only mode.']
 ])
