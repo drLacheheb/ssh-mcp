@@ -16,6 +16,14 @@ import {
 export const MAX_SCRIPT_CHARS = 8_000
 
 const CANONICAL_CMDLET_PATTERN = /^([a-z]+)-[a-z0-9]+$/
+const FOREACH_CMDLETS = new Set(['foreach-object', 'foreach', '%'])
+const FOREACH_BLOCK_PARAMS = new Set([
+  '-begin',
+  '-process',
+  '-end',
+  '-parallel',
+  '-remainingscripts'
+])
 const RECOVERY_HINT =
   'Use canonical read-only PowerShell cmdlets (Get-*, Test-*, Select-*, Where-*, Sort-*, Format-*, ConvertTo-Json) or use ssh_run_write with confirm=true for state-changing commands.'
 
@@ -147,6 +155,33 @@ function validateCanonicalCmdlet(rawName: string, lower: string): boolean {
   return true
 }
 
+function validateForEachCommand(node: Node): void {
+  const elements = node.childForFieldName('command_elements')
+  const items =
+    elements?.namedChildren.filter(
+      (child) => child.type !== 'command_argument_sep' && child.type !== 'redirection'
+    ) ?? []
+  let hasScriptBlock = false
+  for (const item of items) {
+    if (hasDescendantType(item, 'script_block_expression')) {
+      hasScriptBlock = true
+      continue
+    }
+    if (
+      item.type === 'command_parameter' &&
+      FOREACH_BLOCK_PARAMS.has(item.text.trim().toLowerCase())
+    ) {
+      continue
+    }
+    forbid(
+      `ForEach-Object member invocation or non-scriptblock argument is blocked in read-only mode: ${item.text}`
+    )
+  }
+  if (!hasScriptBlock) {
+    forbid('ForEach-Object requires a script block ({ ... }) in read-only mode.')
+  }
+}
+
 function validateCommand(node: Node): void {
   const nameNode = node.childForFieldName('command_name')
   if (nameNode?.type !== 'command_name') {
@@ -157,6 +192,10 @@ function validateCommand(node: Node): void {
   }
   const rawName = nameNode.text.trim()
   const lower = rawName.toLowerCase()
+  if (FOREACH_CMDLETS.has(lower)) {
+    validateForEachCommand(node)
+    return
+  }
   const args = extractCommandArgs(node)
   if (validateCanonicalCmdlet(rawName, lower)) {
     return
