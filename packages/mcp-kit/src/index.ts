@@ -10,18 +10,6 @@ export const READ_ONLY_ANNOTATIONS = {
   idempotentHint: true
 } as const
 
-export const WRITE_ANNOTATIONS = {
-  readOnlyHint: false,
-  destructiveHint: false,
-  idempotentHint: false
-} as const
-
-export const IDEMPOTENT_WRITE_ANNOTATIONS = {
-  readOnlyHint: false,
-  destructiveHint: false,
-  idempotentHint: true
-} as const
-
 export const DESTRUCTIVE_ANNOTATIONS = {
   readOnlyHint: false,
   destructiveHint: true,
@@ -62,19 +50,5 @@ export function executeTool<TArgs, TResult extends object>(
     } catch (error: unknown) {
       return errorToolResult(error)
     }
-  }
-}
-
-export function userPromptResult(lines: readonly string[]) {
-  return {
-    messages: [
-      {
-        role: 'user' as const,
-        content: {
-          type: 'text' as const,
-          text: lines.filter((line) => line.length > 0).join('\n')
-        }
-      }
-    ]
   }
 }
