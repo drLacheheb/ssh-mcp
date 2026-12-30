@@ -153,7 +153,7 @@ Passwords always come from your OS keychain, but you can override the host list 
 | `SSH_HOSTS_JSON`         | unset     | Inline JSON array of host entries (overrides file) |
 | `SSH_KEYCHAIN_SERVICE`   | `ssh-mcp` | Custom keychain service name                       |
 | `SSH_CONNECT_TIMEOUT_MS` | `10000`   | SSH connection timeout in ms                       |
-| `SSH_MAX_OUTPUT_BYTES`   | `65536`   | Max output bytes returned before trimming          |
+| `SSH_MAX_OUTPUT_BYTES`   | `16384`   | Max output bytes returned before trimming          |
 
 ## Current Limits
 

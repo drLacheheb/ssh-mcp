@@ -11,9 +11,10 @@ export interface SshMcpDependencies {
 
 const SERVER_INSTRUCTIONS = [
   'Unified SSH MCP server for Windows (PowerShell) and Linux (Bash) using OS keychain credentials (no .env or config passwords).',
-  '1. Call ssh_list_hosts to inspect configured host aliases, target OS, shell (powershell or bash), and keychain readiness.',
-  '2. Prefer ssh_run_readonly for diagnostics. Scripts are validated locally with tree-sitter-pwsh on Windows hosts and tree-sitter-bash on Linux hosts. On Linux, pass sudo=true instead of writing sudo inside the script.',
-  '3. Use ssh_run_write only for explicit state-changing tasks after confirming intent with the user (requires confirm=true).'
+  '1. Call ssh_list_hosts first to inspect configured host aliases, target OS, shell (powershell or bash), and keychain readiness.',
+  '2. Prefer ssh_run_readonly for diagnostics. On Linux, pass sudo=true instead of writing sudo inside the script.',
+  '3. Use ssh_run_write only for explicit state-changing tasks after confirming intent with the user (requires confirm=true).',
+  '4. Sessions are stateless (cd does not persist between calls) and non-interactive (avoid -f/--follow, prompts, or unbounded logs; use head/tail/Select-Object -First).'
 ].join('\n')
 
 const ListHostsOutputSchema = {
@@ -41,11 +42,15 @@ const BaseRunInputSchema = {
     .string()
     .min(1)
     .max(8_000)
-    .describe('PowerShell script for Windows hosts or Bash script for Linux hosts.'),
+    .describe(
+      'Command or script matching the host shell (PowerShell on Windows, Bash on Linux). Stateless per call; use full paths or chain commands.'
+    ),
   sudo: z
     .boolean()
     .optional()
-    .describe('Linux only: run via sudo -S using the stored OS keychain password over stdin.'),
+    .describe(
+      'Linux only (do not write sudo inside script). Runs via sudo -S using the stored OS keychain password over stdin.'
+    ),
   timeoutSeconds: z
     .number()
     .int()

@@ -1,6 +1,10 @@
 import { type BashExecOptions, validateBashReadOnly, validateBashSyntax } from '@ssh-mcp/bash-core'
 import { McpDomainError } from '@ssh-mcp/mcp-kit/errors'
-import { validatePowerShellReadOnly, validatePowerShellSyntax } from '@ssh-mcp/powershell-core'
+import {
+  type PowerShellExecOptions,
+  validatePowerShellReadOnly,
+  validatePowerShellSyntax
+} from '@ssh-mcp/powershell-core'
 import {
   checkHostsKeychainStatus,
   resolveAllowedHost,
@@ -19,7 +23,7 @@ export interface ISshShellGateway {
   executePowerShell(
     profile: SshHostProfile,
     validatedScript: string,
-    timeoutMs: number
+    options: PowerShellExecOptions
   ): Promise<SshExecResult>
   executeBash(
     profile: SshHostProfile,
@@ -79,6 +83,25 @@ function resolveTimeoutMs(timeoutSeconds: number | undefined): number {
   return seconds * 1000
 }
 
+async function validateWithHostContext(
+  profile: SshHostProfile,
+  validate: () => Promise<string>
+): Promise<string> {
+  try {
+    return await validate()
+  } catch (error: unknown) {
+    if (error instanceof McpDomainError) {
+      const shell = profile.os === 'windows' ? 'PowerShell' : 'Bash'
+      throw new McpDomainError(
+        error.code,
+        `Host "${profile.alias}" (${profile.os}/${shell}): ${error.message}`,
+        error.recoveryHint
+      )
+    }
+    throw error
+  }
+}
+
 async function executeForOs(
   gateway: ISshShellGateway,
   profile: SshHostProfile,
@@ -96,17 +119,24 @@ async function executeForOs(
         `sudo=true is only supported on Linux hosts, not Windows host "${profile.alias}".`
       )
     }
-    const validated =
+    const validated = await validateWithHostContext(profile, () =>
       opts.mode === 'read'
-        ? await validatePowerShellReadOnly(opts.script)
-        : await validatePowerShellSyntax(opts.script)
-    return gateway.executePowerShell(profile, validated, opts.timeoutMs)
+        ? validatePowerShellReadOnly(opts.script)
+        : validatePowerShellSyntax(opts.script)
+    )
+    return gateway.executePowerShell(profile, validated, {
+      timeoutMs: opts.timeoutMs,
+      stopOnError: opts.mode === 'write'
+    })
   }
-  const validated =
-    opts.mode === 'read'
-      ? await validateBashReadOnly(opts.script)
-      : await validateBashSyntax(opts.script)
-  return gateway.executeBash(profile, validated, { timeoutMs: opts.timeoutMs, sudo: opts.sudo })
+  const validated = await validateWithHostContext(profile, () =>
+    opts.mode === 'read' ? validateBashReadOnly(opts.script) : validateBashSyntax(opts.script)
+  )
+  return gateway.executeBash(profile, validated, {
+    timeoutMs: opts.timeoutMs,
+    sudo: opts.sudo,
+    strict: opts.mode === 'write'
+  })
 }
 
 async function runValidatedScript(

@@ -1,4 +1,5 @@
 import type { BashExecOptions } from '@ssh-mcp/bash-core'
+import type { PowerShellExecOptions } from '@ssh-mcp/powershell-core'
 import type { SshExecResult, SshHostProfile } from '@ssh-mcp/ssh-core'
 
 import type { ISshShellGateway } from '../../src/application/use-cases'
@@ -9,6 +10,7 @@ export interface RecordedSshExecution {
   readonly validatedScript: string
   readonly timeoutMs: number
   readonly sudo: boolean
+  readonly strict: boolean
 }
 
 export class FakeSshShellGateway implements ISshShellGateway {
@@ -19,14 +21,15 @@ export class FakeSshShellGateway implements ISshShellGateway {
   executePowerShell(
     profile: SshHostProfile,
     validatedScript: string,
-    timeoutMs: number
+    options: PowerShellExecOptions
   ): Promise<SshExecResult> {
     this.executions.push({
       shell: 'powershell',
       profile,
       validatedScript,
-      timeoutMs,
-      sudo: false
+      timeoutMs: options.timeoutMs,
+      sudo: false,
+      strict: options.stopOnError ?? false
     })
     return Promise.resolve(this.#result(profile, 'WIN-01\n'))
   }
@@ -41,7 +44,8 @@ export class FakeSshShellGateway implements ISshShellGateway {
       profile,
       validatedScript,
       timeoutMs: options.timeoutMs,
-      sudo: options.sudo ?? false
+      sudo: options.sudo ?? false,
+      strict: options.strict ?? false
     })
     return Promise.resolve(this.#result(profile, 'linux-01\n'))
   }

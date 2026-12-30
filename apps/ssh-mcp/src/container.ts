@@ -36,8 +36,8 @@ function buildDefaultGateway(config: SshRuntimeConfig, secrets: ISecretStore): I
   })
 
   return {
-    executePowerShell: (profile, script, timeoutMs) =>
-      powershell.executeScript(profile, script, timeoutMs),
+    executePowerShell: (profile, script, options) =>
+      powershell.executeScript(profile, script, options),
     executeBash: (profile, script, options) => bash.executeScript(profile, script, options),
     hasKeychainPassword: (profile) => secrets.hasSecret(buildSecretLookup(profile))
   }

@@ -60,6 +60,7 @@ describe('Unified SSH MCP protocol surface', () => {
       const writeTool = tools.find((tool) => tool.name === 'ssh_run_write')
       expect(writeTool?.annotations?.destructiveHint).toBe(true)
       expect(writeTool?.annotations?.readOnlyHint).toBe(false)
+      expect(writeTool?.annotations?.idempotentHint).toBe(false)
     } finally {
       await Promise.all([client.close(), server.close()])
     }
@@ -120,6 +121,7 @@ describe('Unified SSH MCP protocol surface', () => {
         arguments: { host: 'win-01', script: 'Stop-Service Spooler' }
       })
       expect(winBlocked.isError).toBe(true)
+      expect(JSON.stringify(winBlocked.content)).toContain('Host \\"win-01\\" (windows/PowerShell)')
 
       const winSudo = await client.callTool({
         name: 'ssh_run_readonly',
@@ -134,10 +136,9 @@ describe('Unified SSH MCP protocol surface', () => {
       expect(linuxBlocked.isError).toBe(true)
 
       expect(gateway.executions).toHaveLength(2)
-      expect(gateway.executions.map((e) => `${e.shell}:${String(e.sudo)}`).sort()).toEqual([
-        'bash:true',
-        'powershell:false'
-      ])
+      expect(
+        gateway.executions.map((e) => `${e.shell}:${String(e.sudo)}:${String(e.strict)}`).sort()
+      ).toEqual(['bash:true:false', 'powershell:false:false'])
     } finally {
       await Promise.all([client.close(), server.close()])
     }
@@ -151,6 +152,12 @@ describe('Unified SSH MCP protocol surface', () => {
         arguments: { host: 'linux-01', script: 'systemctl restart nginx', confirm: false }
       })
       expect(unconfirmed.isError).toBe(true)
+
+      const inlineSudoWrite = await client.callTool({
+        name: 'ssh_run_write',
+        arguments: { host: 'linux-01', script: 'sudo systemctl restart nginx', confirm: true }
+      })
+      expect(inlineSudoWrite.isError).toBe(true)
 
       const winWrite = await client.callTool({
         name: 'ssh_run_write',
@@ -168,10 +175,9 @@ describe('Unified SSH MCP protocol surface', () => {
         }
       })
       expect(linuxWrite.isError).not.toBe(true)
-      expect(gateway.executions.map((e) => `${e.shell}:${String(e.sudo)}`)).toEqual([
-        'powershell:false',
-        'bash:true'
-      ])
+      expect(
+        gateway.executions.map((e) => `${e.shell}:${String(e.sudo)}:${String(e.strict)}`)
+      ).toEqual(['powershell:false:true', 'bash:true:true'])
     } finally {
       await Promise.all([client.close(), server.close()])
     }
@@ -195,6 +201,7 @@ describe('Unified SSH MCP protocol surface', () => {
         arguments: { host: 'unknown-host', script: 'uptime' }
       })
       expect(denied.isError).toBe(true)
+      expect(JSON.stringify(denied.content)).toContain('win-01 (windows), linux-01 (linux)')
       expect(gateway.executions).toHaveLength(0)
     } finally {
       await Promise.all([client.close(), server.close()])
